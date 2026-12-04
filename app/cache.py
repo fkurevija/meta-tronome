@@ -24,6 +24,9 @@ class Cache:
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
         assert self._conn is not None
+        # Enable WAL mode for concurrent reads while writing (as documented
+        # in DESIGN.md). WAL is persistent per-database-file.
+        await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS lookup (
@@ -114,3 +117,11 @@ class Cache:
         expired = (await cursor.fetchone())["expired"]
         await cursor.close()
         return {"total": total, "expired": expired}
+
+    async def get_journal_mode(self) -> str:
+        """Return the SQLite journal mode (e.g. 'wal', 'delete')."""
+        conn = self._require()
+        cursor = await conn.execute("PRAGMA journal_mode")
+        row = await cursor.fetchone()
+        await cursor.close()
+        return row[0] if row else ""

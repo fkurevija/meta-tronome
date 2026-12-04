@@ -6,8 +6,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
-import unicodedata
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -21,27 +19,6 @@ from .rate_limiter import RateLimiter
 from .upstream import UpstreamClient
 
 logger = logging.getLogger(__name__)
-
-_NON_WORD = re.compile(r"[^a-z0-9]+")
-
-
-def normalize_query(**kwargs: str | None) -> str:
-    """Build a normalized query key from the provided fields."""
-    parts: list[str] = []
-    for key in sorted(kwargs):
-        if key in ("service", "path", "method"):
-            continue
-        value = kwargs.get(key)
-        if value is None:
-            continue
-        text = unicodedata.normalize("NFKD", str(value)).encode(
-            "ascii", "ignore"
-        ).decode("ascii")
-        text = _NON_WORD.sub(" ", text.lower()).strip()
-        if text:
-            parts.append(f"{key}:{text}")
-    return "|".join(parts)
-
 
 def make_query_key(
     method: str,
@@ -103,6 +80,7 @@ async def lifespan(app: FastAPI):
     finally:
         prune_task.cancel()
         await upstream.close()
+        limiter.close()
         await cache.close()
 
 
@@ -220,7 +198,7 @@ async def _handle_request(
             retry_seconds = float(retry_after) if retry_after else 60.0
         except ValueError:
             retry_seconds = 60.0
-        limiter.record_backoff(service, retry_seconds)
+        await limiter.record_backoff(service, retry_seconds)
         return JSONResponse(
             {
                 "error": "upstream_rate_limited",

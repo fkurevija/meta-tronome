@@ -14,7 +14,7 @@ A single Docker container that mediates all metadata lookups between multiple ap
 
 - **HTTP server** (FastAPI): receives requests from applications, routes by service
 - **Cache layer**: SQLite with WAL mode, keyed by `(service, query_key)`
-- **Rate limiter**: per-service minimum intervals, enforced with `fcntl.flock` on the SQLite DB
+- **Rate limiter**: per-service minimum intervals. State lives in a `rate_limit_state` table in the shared database; a per-service lock file (`fcntl.flock`) serializes the read-check-write. If `fcntl` is unavailable, SQLite `BEGIN IMMEDIATE` provides cross-process serialization.
 - **Upstream client**: httpx async client, per-service configuration (base URL, auth, timeouts)
 - **Config loader**: reads `.env` / environment variables
 
@@ -71,7 +71,7 @@ Per-service minimum intervals (configurable via `RATE_LIMIT_<SERVICE>` env vars)
 - iTunes: 1.0s
 - LrcLib: 1.0s
 
-Enforced with `fcntl.flock` on the SQLite DB (cross-process). If locking is unavailable, fall back to in-process throttling.
+Enforced with a shared `rate_limit_state` table in the cache database. The last-request timestamp is read and written under a per-service `fcntl.flock` lock file, so multiple processes sharing the database enforce a single coordinated interval (no per-process in-memory state). If `fcntl` is unavailable (e.g. Windows without it), the limiter falls back to a SQLite `BEGIN IMMEDIATE` transaction for cross-process serialization. Timestamps use wall-clock time (`time.time`) because monotonic clocks are not comparable across processes.
 
 ### Upstream configuration
 
