@@ -128,8 +128,8 @@ All configuration via environment variables (see `.env.example`). Key variables:
 - Editing `.env` files, real configuration files, or credentials.
 - Committing secret/key values, `.env` files, real configuration files, or credentials. Use sample/template files (`.env.sample`, `config.sample.yaml`, etc.) instead.
 - Before committing, gitignore any new secret or live config file (`.env`, `config.json`, API keys, tokens). Never commit real credentials — use `.env.example` / `config.sample.yaml` templates instead.
-- Use dummy/placeholder values for user-agent contact strings and other identifying info in committed config defaults. Real contact info belongs in `.env`, never in source.
-- Never hard-code user agents, local directories, user secrets, API keys, or other per-deployment values. Store them in `.env` and read at application load or at time of use.
-- Never commit real user agent strings. User agents must be dummy/placeholder values in any committed file (e.g. `MetaTronome/0.1`, `Blissful/1.0 (+https://github.com/fkurevija/Blissful)`). Real user agent contact strings belong in `.env` only.
+- Never hard-code per-deployment values (real user-agent contacts and other identifying info, local directories, user secrets, API keys). Store them in `.env` and read at application load or at time of use.
+- A User-Agent has an application token (name + version) plus an optional contact. The token is public identity — it may be hard-coded in source or a committed default; it is not a secret and need not live in `.env`.
+- Only the contact string is per-deployment and personal: keep it in gitignored `.env` and read it at runtime; never commit a real contact (a placeholder like `your-email@example.com` is fine in committed defaults). The contact is personal data, not a secret.
 - Blindly guessing root causes without checking logs or tests.
 - Pushing to a remote repository without explicit approval.
