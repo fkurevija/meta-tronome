@@ -190,6 +190,13 @@ async def _handle_request(
     await limiter.wait_and_record(service)
 
     # Forward to upstream
+    # Pass the incoming User-Agent so the upstream sees the requesting app's UA.
+    incoming_headers = dict(request.headers)
+    user_agent = incoming_headers.get("user-agent") or incoming_headers.get("User-Agent")
+    forward_headers: dict[str, str] = {}
+    if user_agent:
+        forward_headers["User-Agent"] = user_agent
+
     try:
         upstream_response = await upstream.forward(
             service=service,
@@ -197,6 +204,7 @@ async def _handle_request(
             path=path,
             params=params,
             json_body=json_body,
+            headers=forward_headers or None,
         )
     except httpx.RequestError as exc:
         logger.error("Upstream request failed: %s", exc)

@@ -130,5 +130,6 @@ All configuration via environment variables (see `.env.example`). Key variables:
 - Before committing, gitignore any new secret or live config file (`.env`, `config.json`, API keys, tokens). Never commit real credentials — use `.env.example` / `config.sample.yaml` templates instead.
 - Use dummy/placeholder values for user-agent contact strings and other identifying info in committed config defaults. Real contact info belongs in `.env`, never in source.
 - Never hard-code user agents, local directories, user secrets, API keys, or other per-deployment values. Store them in `.env` and read at application load or at time of use.
+- Never commit real user agent strings. User agents must be dummy/placeholder values in any committed file (e.g. `MetaTronome/0.1`, `Blissful/1.0 (+https://github.com/fkurevija/Blissful)`). Real user agent contact strings belong in `.env` only.
 - Blindly guessing root causes without checking logs or tests.
 - Pushing to a remote repository without explicit approval.

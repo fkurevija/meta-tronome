@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import httpx
@@ -48,9 +49,14 @@ class UpstreamClient:
         url = f"{config.base_url.rstrip('/')}/{path.lstrip('/')}"
 
         request_headers = dict(headers or {})
+        # Use the requesting application's User-Agent if provided;
+        # fall back to the environment-configured default.
+        if "User-Agent" not in request_headers:
+            request_headers["User-Agent"] = (
+                os.environ.get("META_TRONOME_DEFAULT_USER_AGENT")
+                or "MetaTronome/0.1"
+            )
         if config.auth_env_var:
-            import os
-
             token = os.environ.get(config.auth_env_var)
             if token and config.auth_header:
                 request_headers[config.auth_header] = token
