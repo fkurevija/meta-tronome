@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Dict
 
 from .config import ServiceConfig, settings
 
@@ -26,7 +25,7 @@ class RateLimiter:
 
     def __init__(self, cache, lock_dir: str | None = None) -> None:
         self.cache = cache
-        self._last_request: Dict[str, float] = {}
+        self._last_request: dict[str, float] = {}
         self._use_flock = self._flock_available()
         lock_path = Path(lock_dir) if lock_dir else Path(cache.path).parent / ".locks"
         lock_path.mkdir(parents=True, exist_ok=True)

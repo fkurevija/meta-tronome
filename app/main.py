@@ -4,13 +4,13 @@ and per-service rate limiting."""
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import unicodedata
 from contextlib import asynccontextmanager
 from typing import Any
 
-import aiosqlite
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -53,13 +53,15 @@ def make_query_key(
     """Build a deterministic cache key from the request parameters."""
     normalized_params = {
         k: str(v).lower().strip() if isinstance(v, str) else v
-        for k, v in (params or {}).items()
+        for k, v in sorted((params or {}).items())
         if v is not None
     }
     normalized_body = (
-        {k: str(v).lower().strip() if isinstance(v, str) else v
-         for k, v in (json_body or data or {}).items()
-         if v is not None}
+        {
+            k: str(v).lower().strip() if isinstance(v, str) else v
+            for k, v in sorted((json_body or data or {}).items())
+            if v is not None
+        }
         if (json_body or data) is not None
         else {}
     )
@@ -140,7 +142,7 @@ async def proxy_get(
     path: str,
     request: Request,
 ):
-    return await _handle_request(service, "GET", path, params=dict(request.query_params))
+    return await _handle_request(service, "GET", path, request, params=dict(request.query_params))
 
 
 @app.post("/proxy/{service}/{path:path}")
@@ -151,10 +153,10 @@ async def proxy_post(
 ):
     try:
         body = await request.json()
-    except Exception:
+    except json.JSONDecodeError:
         body = None
     return await _handle_request(
-        service, "POST", path, params=dict(request.query_params), json_body=body
+        service, "POST", path, request, params=dict(request.query_params), json_body=body
     )
 
 
@@ -162,6 +164,7 @@ async def _handle_request(
     service: str,
     method: str,
     path: str,
+    request: Request,
     params: dict[str, str] | None = None,
     json_body: dict[str, Any] | None = None,
 ) -> Response:
@@ -171,36 +174,11 @@ async def _handle_request(
             status_code=404,
         )
 
-    cache = _get_cache(request := None)  # type: ignore[arg-type]  # replaced below
-    # Re-fetch from app state via the request's app.
-    # (The request object is passed via closure; see _handle_request_with_request.)
-    return await _handle_request_with_request(
-        service=service,
-        method=method,
-        path=path,
-        params=params,
-        json_body=json_body,
-        request=request,  # type: ignore[arg-type]
-    )
-
-
-async def _handle_request_with_request(
-    service: str,
-    method: str,
-    path: str,
-    params: dict[str, str] | None,
-    json_body: dict[str, Any] | None,
-    request: Request,
-) -> Response:
     cache = _get_cache(request)
     limiter = _get_limiter(request)
     upstream = _get_upstream(request)
 
-    # Build query key
-    if method == "GET":
-        query_key = make_query_key(method, path, params=params)
-    else:
-        query_key = make_query_key(method, path, json_body=json_body)
+    query_key = make_query_key(method, path, params=params, json_body=json_body)
 
     # Cache lookup
     cached = await cache.get(service, query_key)
@@ -257,7 +235,7 @@ async def _handle_request_with_request(
     # Parse and cache the response
     try:
         response_body = upstream_response.json()
-    except Exception:
+    except json.JSONDecodeError:
         response_body = {"raw": upstream_response.text[:10000]}
 
     service_cfg = settings.services[service]

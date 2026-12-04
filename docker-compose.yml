@@ -1,0 +1,14 @@
+services:
+  meta-tronome:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - meta-tronome-cache:/data
+    environment:
+      - META_TRONOME_HOST=0.0.0.0
+      - META_TRONOME_PORT=8080
+    restart: unless-stopped
+
+volumes:
+  meta-tronome-cache:

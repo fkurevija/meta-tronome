@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Dict
 
 
 def _env_float(key: str, default: float) -> float:
@@ -48,7 +46,7 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
     cache_path: str = "/data/cache.db"
-    services: Dict[str, ServiceConfig] = field(default_factory=dict)
+    services: dict[str, ServiceConfig] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.host = os.environ.get("META_TRONOME_HOST", self.host)
@@ -56,12 +54,12 @@ class Settings:
         self.cache_path = os.environ.get("META_TRONOME_CACHE_PATH", self.cache_path)
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         """Build Settings from environment variables."""
-        services: Dict[str, ServiceConfig] = {}
+        services: dict[str, ServiceConfig] = {}
 
         # Built-in service defaults; override via env vars.
-        defaults: Dict[str, dict] = {
+        defaults: dict[str, dict] = {
             "musicbrainz": {
                 "base_url": "https://musicbrainz.org/ws/2",
                 "default_rate_limit": 1.1,

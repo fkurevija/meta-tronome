@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Optional
+from typing import Any
 
 import aiosqlite
 
@@ -51,7 +51,7 @@ class Cache:
             raise RuntimeError("Cache not connected; call connect() first")
         return self._conn
 
-    async def get(self, service: str, query_key: str) -> Optional[dict[str, Any]]:
+    async def get(self, service: str, query_key: str) -> dict[str, Any] | None:
         """Return cached response if present and not expired, else None."""
         conn = self._require()
         now = int(time.time())

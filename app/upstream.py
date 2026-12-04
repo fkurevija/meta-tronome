@@ -52,9 +52,8 @@ class UpstreamClient:
             import os
 
             token = os.environ.get(config.auth_env_var)
-            if token:
-                if config.auth_header:
-                    request_headers[config.auth_header] = token
+            if token and config.auth_header:
+                request_headers[config.auth_header] = token
 
         return await self._client.request(
             method,
