@@ -239,6 +239,12 @@ class TestRateLimiterCrossProcess:
             f"Cross-process rate limit not enforced: "
             f"t1={t1:.3f} t2={t2:.3f} gap={abs(t2-t1):.3f}s"
         )
+        # Upper bound guards against a trivially-passing run where the two
+        # workers did not overlap (second started after the first finished).
+        assert abs(t2 - t1) <= 5.0, (
+            f"Workers did not overlap (gap {abs(t2-t1):.3f}s too large); "
+            f"test did not exercise coordination: t1={t1:.3f} t2={t2:.3f}"
+        )
 
 
 class TestProxyEndpoints:
@@ -360,6 +366,39 @@ class TestProxyEndpoints:
         assert response.status_code == 200
         assert response.json()["recovered"] is True
         assert calls["n"] == 2
+
+    def test_retry_rate_limits_each_attempt(self, client, monkeypatch):
+        """Each retry attempt re-applies the rate limit (wait_and_record per attempt)."""
+        upstream_calls = {"n": 0}
+        rate_limit_calls = {"n": 0}
+
+        class RecordingLimiter:
+            async def wait_and_record(self, service):
+                rate_limit_calls["n"] += 1
+
+            async def record_backoff(self, service, seconds):
+                pass
+
+        client.app.state.rate_limiter = RecordingLimiter()
+
+        async def flaky_forward(**kwargs):
+            upstream_calls["n"] += 1
+            if upstream_calls["n"] <= 2:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"ok": True})
+
+        async def no_sleep(_delay):
+            pass
+
+        monkeypatch.setattr(client.app.state.upstream, "forward", flaky_forward)
+        # Skip the retry backoff sleeps to keep the test fast
+        monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+        response = client.get("/proxy/musicbrainz/artist?query=rl-test")
+        assert response.status_code == 200
+        # 3 attempts (2 failures + 1 success) => rate limit enforced before each
+        assert upstream_calls["n"] == 3
+        assert rate_limit_calls["n"] == 3
 
 
 class TestConfigOverrides:

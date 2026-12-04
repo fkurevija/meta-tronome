@@ -43,8 +43,6 @@ class Stats:
         }
 
 
-stats = Stats()
-
 def make_query_key(
     method: str,
     path: str,
@@ -87,10 +85,9 @@ async def lifespan(app: FastAPI):
     app.state.cache = cache
     app.state.rate_limiter = limiter
     app.state.upstream = upstream
+    app.state.stats = Stats()
 
     # Periodically prune expired cache entries.
-    import asyncio
-
     async def prune_loop() -> None:
         while True:
             try:
@@ -127,6 +124,10 @@ def _get_limiter(request: Request) -> RateLimiter:
 
 def _get_upstream(request: Request) -> UpstreamClient:
     return request.app.state.upstream
+
+
+def _get_stats(request: Request) -> Stats:
+    return request.app.state.stats
 
 
 def _service_path(service: str, path: str) -> str:
@@ -180,6 +181,7 @@ async def _handle_request(
     cache = _get_cache(request)
     limiter = _get_limiter(request)
     upstream = _get_upstream(request)
+    stats = _get_stats(request)
 
     query_key = make_query_key(method, path, params=params, json_body=json_body)
 
@@ -191,10 +193,9 @@ async def _handle_request(
         return JSONResponse(cached)
     stats.misses += 1
 
-    # Rate limiting
-    await limiter.wait_and_record(service)
-
     # Forward to upstream, retrying transient failures on idempotent methods.
+    # Each attempt (including retries) is rate-limited before forwarding, so
+    # retries respect the per-service minimum interval.
     # Pass the incoming User-Agent so the upstream sees the requesting app's UA.
     incoming_headers = dict(request.headers)
     user_agent = incoming_headers.get("user-agent") or incoming_headers.get("User-Agent")
@@ -208,6 +209,7 @@ async def _handle_request(
     last_response: httpx.Response | None = None
 
     for attempt in range(max_retries + 1):
+        await limiter.wait_and_record(service)
         try:
             upstream_response = await upstream.forward(
                 service=service,
@@ -296,7 +298,7 @@ async def _handle_request(
 async def admin_stats(request: Request) -> Response:
     cache = _get_cache(request)
     cache_stats = await cache.stats()
-    return JSONResponse({**cache_stats, **stats.as_dict()})
+    return JSONResponse({**cache_stats, **_get_stats(request).as_dict()})
 
 
 @app.get("/health")
