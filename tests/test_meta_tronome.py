@@ -320,6 +320,47 @@ class TestProxyEndpoints:
         assert response.status_code == 200
         assert response.json()["posted"] is True
 
+    def test_health_check(self, client):
+        response = client.get("/health")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+    def test_stats_includes_metrics(self, client):
+        response = client.get("/admin/stats")
+        assert response.status_code == 200
+        data = response.json()
+        # Cache stats
+        assert "total" in data
+        assert "expired" in data
+        # New metrics
+        assert "cache_hits" in data
+        assert "cache_misses" in data
+        assert "hit_rate" in data
+        assert "upstream_errors" in data
+        assert "retries" in data
+
+    def test_retry_on_transient_5xx(self, client, monkeypatch):
+        """A transient 5xx should be retried and succeed."""
+        calls = {"n": 0}
+
+        async def flaky_forward(**kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"recovered": True})
+
+        async def no_sleep(_delay):
+            pass
+
+        monkeypatch.setattr(client.app.state.upstream, "forward", flaky_forward)
+        # Skip the retry backoff sleeps to keep the test fast
+        monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+        response = client.get("/proxy/musicbrainz/artist?query=retry-test")
+        assert response.status_code == 200
+        assert response.json()["recovered"] is True
+        assert calls["n"] == 2
+
 
 class TestConfigOverrides:
     def test_env_overrides(self, monkeypatch):

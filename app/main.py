@@ -3,6 +3,7 @@ and per-service rate limiting."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -19,6 +20,30 @@ from .rate_limiter import RateLimiter
 from .upstream import UpstreamClient
 
 logger = logging.getLogger(__name__)
+
+
+class Stats:
+    """In-memory counters for cache and upstream health."""
+
+    def __init__(self) -> None:
+        self.hits = 0
+        self.misses = 0
+        self.upstream_errors = 0
+        self.retries = 0
+
+    def as_dict(self) -> dict[str, int | float]:
+        total = self.hits + self.misses
+        hit_rate = (self.hits / total) if total else 0.0
+        return {
+            "cache_hits": self.hits,
+            "cache_misses": self.misses,
+            "hit_rate": round(hit_rate, 4),
+            "upstream_errors": self.upstream_errors,
+            "retries": self.retries,
+        }
+
+
+stats = Stats()
 
 def make_query_key(
     method: str,
@@ -161,13 +186,15 @@ async def _handle_request(
     # Cache lookup
     cached = await cache.get(service, query_key)
     if cached is not None:
+        stats.hits += 1
         logger.debug("Cache hit: %s %s", service, query_key[:16])
         return JSONResponse(cached)
+    stats.misses += 1
 
     # Rate limiting
     await limiter.wait_and_record(service)
 
-    # Forward to upstream
+    # Forward to upstream, retrying transient failures on idempotent methods.
     # Pass the incoming User-Agent so the upstream sees the requesting app's UA.
     incoming_headers = dict(request.headers)
     user_agent = incoming_headers.get("user-agent") or incoming_headers.get("User-Agent")
@@ -175,21 +202,50 @@ async def _handle_request(
     if user_agent:
         forward_headers["User-Agent"] = user_agent
 
-    try:
-        upstream_response = await upstream.forward(
-            service=service,
-            method=method,
-            path=path,
-            params=params,
-            json_body=json_body,
-            headers=forward_headers or None,
-        )
-    except httpx.RequestError as exc:
-        logger.error("Upstream request failed: %s", exc)
+    is_idempotent = method.upper() in ("GET", "HEAD", "OPTIONS")
+    max_retries = 2 if is_idempotent else 0
+    last_exc: httpx.RequestError | None = None
+    last_response: httpx.Response | None = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            upstream_response = await upstream.forward(
+                service=service,
+                method=method,
+                path=path,
+                params=params,
+                json_body=json_body,
+                headers=forward_headers or None,
+            )
+        except httpx.RequestError as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                stats.retries += 1
+                await asyncio.sleep(2**attempt)
+                continue
+            logger.error("Upstream request failed: %s", exc)
+            stats.upstream_errors += 1
+            return JSONResponse(
+                {"error": "upstream_request_failed", "detail": str(exc)},
+                status_code=502,
+            )
+
+        if upstream_response.status_code in (500, 502, 503, 504) and attempt < max_retries:
+            stats.retries += 1
+            await asyncio.sleep(2**attempt)
+            continue
+
+        last_response = upstream_response
+        break
+
+    if last_response is None:
+        stats.upstream_errors += 1
         return JSONResponse(
-            {"error": "upstream_request_failed", "detail": str(exc)},
+            {"error": "upstream_request_failed", "detail": str(last_exc)},
             status_code=502,
         )
+
+    upstream_response = last_response
 
     if upstream_response.status_code == 429:
         # Parse Retry-After if present
@@ -210,6 +266,7 @@ async def _handle_request(
         )
 
     if not upstream_response.is_success:
+        stats.upstream_errors += 1
         return JSONResponse(
             {
                 "error": "upstream_error",
@@ -238,10 +295,20 @@ async def _handle_request(
 @app.get("/admin/stats")
 async def admin_stats(request: Request) -> Response:
     cache = _get_cache(request)
-    stats = await cache.stats()
-    return JSONResponse(stats)
+    cache_stats = await cache.stats()
+    return JSONResponse({**cache_stats, **stats.as_dict()})
 
 
 @app.get("/health")
-async def health() -> Response:
+async def health(request: Request) -> Response:
+    """Liveness/readiness check. Returns 503 if the cache DB is not accessible."""
+    cache = _get_cache(request)
+    try:
+        await cache.stats()
+    except Exception:
+        logger.exception("Health check failed: cache DB unavailable")
+        return JSONResponse(
+            {"status": "unhealthy", "detail": "cache db unavailable"},
+            status_code=503,
+        )
     return JSONResponse({"status": "ok"})
