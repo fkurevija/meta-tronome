@@ -2,6 +2,7 @@
 name = "meta-tronome"
 version = "0.1.0"
 description = "Forward proxy for music metadata services with caching and per-service rate limiting"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
