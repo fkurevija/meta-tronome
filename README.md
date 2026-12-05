@@ -89,3 +89,7 @@ Rejections are logged with their upstream reason and counted per reason.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). This follows the [AGENTS.md](AGENTS.md) open standard.
+
+## 🤖 AI Disclosure
+
+Portions of this codebase, documentation, or tests were generated or refactored with the assistance of AI tools (e.g. GitHub Copilot, Claude, ChatGPT). All AI-generated outputs have been reviewed, tested, and verified by human maintainers.
