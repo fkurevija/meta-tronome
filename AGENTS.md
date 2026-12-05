@@ -117,7 +117,7 @@ Run from repository root:
 All configuration via environment variables (see `.env.example`). Key variables:
 
 - `META_TRONOME_HOST` — bind address (default `127.0.0.1`)
-- `META_TRONOME_PORT` — bind port (default `8080`)
+- `META_TRONOME_PORT` — bind port (default `8090`)
 - `META_TRONOME_CACHE_PATH` — path to SQLite cache (default `/data/cache.db`)
 - Per-service rate limits: `RATE_LIMIT_<SERVICE>` (e.g. `RATE_LIMIT_MUSICBRAINZ=1.1` seconds between requests)
 

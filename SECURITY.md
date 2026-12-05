@@ -14,7 +14,7 @@ meta-tronome is a forward proxy that caches third-party metadata API responses a
 
 ## Security model
 
-- The proxy listens on a configurable host/port. Default `127.0.0.1:8080` — localhost only.
+- The proxy listens on a configurable host/port. Default `127.0.0.1:8090` — localhost only.
 - When deployed in Docker, bind to an internal Docker network, not published to the host unless explicitly needed.
 - The proxy forwards requests to third-party APIs using their public endpoints. It does not store API keys for third-party services (the caller passes its own credentials in the request).
 - Cached responses may include metadata from third-party services; treat the cache database as private data.

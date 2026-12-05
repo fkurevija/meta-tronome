@@ -16,6 +16,6 @@ RUN mkdir -p /data
 RUN useradd -m appuser && chown -R appuser /app /data
 USER appuser
 
-EXPOSE 8080
+EXPOSE 8090
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8090"]
