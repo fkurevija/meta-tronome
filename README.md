@@ -2,6 +2,9 @@
 
 A single Docker container that sits between your apps and music metadata services, caching lookups and enforcing per-service rate limits so duplicate queries never hit the same API twice.
 
+![Docker Pulls](https://img.shields.io/docker/pulls/fkurevija/meta-tronome.svg?style=for-the-badge)
+![Docker Stars](https://img.shields.io/docker/stars/fkurevija/meta-tronome.svg?style=for-the-badge)
+
 ## What it does
 
 - **Caching**: stores responses from MusicBrainz, Discogs, AcoustID, iTunes, LrcLib, and Shazam, keyed by a normalized query (artist + title + optional album/year/duration). Duplicate queries — even from different applications — are served from the cache without hitting the upstream API.
@@ -33,13 +36,26 @@ Requests flow through the proxy: cache lookup first (hit returns immediately, no
 
 ## Quick Start
 
+Pull the published image from Docker Hub and run it:
+
 ```bash
-# Build and run
+docker pull fkurevija/meta-tronome:latest
+docker run -d --name meta-tronome -p 127.0.0.1:8080:8080 fkurevija/meta-tronome:latest
+```
+
+Or build from source instead (a local option — handy for unreleased changes):
+
+```bash
 docker build -t meta-tronome .
 docker run -d --name meta-tronome -p 127.0.0.1:8080:8080 meta-tronome
 ```
 
+With Docker Compose, `docker compose up -d` pulls `fkurevija/meta-tronome:latest`
+(uncomment the `build:` line to build locally instead).
+
 Then point your apps' metadata API base URLs at `http://127.0.0.1:8080/proxy/<service>/...`.
+Blissful and UMM take the base URL `http://127.0.0.1:8080` and append the
+`/proxy/<service>/` path themselves.
 
 ## Configuration
 
@@ -52,7 +68,7 @@ All configuration via environment variables (copy from `.env.example`):
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
 | `RATE_LIMIT_<SERVICE>` | service-specific | Min seconds between requests per service |
 
-Example service rate limits: `RATE_LIMIT_MUSICBRAINZ=1.1`, `RATE_LIMIT_DISCOCS=1.0`, `RATE_LIMIT_ACOUSTID=0.4`, `RATE_LIMIT_ITUNES=1.0`, `RATE_LIMIT_LRCLIB=1.0`.
+Example service rate limits: `RATE_LIMIT_MUSICBRAINZ=1.1`, `RATE_LIMIT_DISCOGS=1.0`, `RATE_LIMIT_ACOUSTID=0.4`, `RATE_LIMIT_ITUNES=1.0`, `RATE_LIMIT_LRCLIB=1.0`.
 
 ## Security
 
