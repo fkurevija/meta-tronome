@@ -40,21 +40,21 @@ Pull the published image from Docker Hub and run it:
 
 ```bash
 docker pull fkurevija/meta-tronome:latest
-docker run -d --name meta-tronome -p 127.0.0.1:8080:8080 fkurevija/meta-tronome:latest
+docker run -d --name meta-tronome -p 127.0.0.1:8090:8090 fkurevija/meta-tronome:latest
 ```
 
 Or build from source instead (a local option — handy for unreleased changes):
 
 ```bash
 docker build -t meta-tronome .
-docker run -d --name meta-tronome -p 127.0.0.1:8080:8080 meta-tronome
+docker run -d --name meta-tronome -p 127.0.0.1:8090:8090 meta-tronome
 ```
 
 With Docker Compose, `docker compose up -d` pulls `fkurevija/meta-tronome:latest`
 (uncomment the `build:` line to build locally instead).
 
-Then point your apps' metadata API base URLs at `http://127.0.0.1:8080/proxy/<service>/...`.
-Blissful and UMM take the base URL `http://127.0.0.1:8080` and append the
+Then point your apps' metadata API base URLs at `http://127.0.0.1:8090/proxy/<service>/...`.
+Blissful and UMM take the base URL `http://127.0.0.1:8090` and append the
 `/proxy/<service>/` path themselves.
 
 ## Configuration
@@ -64,7 +64,7 @@ All configuration via environment variables (copy from `.env.example`):
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `META_TRONOME_HOST` | `127.0.0.1` | Bind address |
-| `META_TRONOME_PORT` | `8080` | Bind port |
+| `META_TRONOME_PORT` | `8090` | Bind port |
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
 | `RATE_LIMIT_<SERVICE>` | service-specific | Min seconds between requests per service |
 

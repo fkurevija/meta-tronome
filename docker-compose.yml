@@ -3,12 +3,12 @@ services:
     image: fkurevija/meta-tronome:latest
     # build: .  # uncomment to build locally instead of pulling
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8090:8090"
     volumes:
       - meta-tronome-cache:/data
     environment:
       - META_TRONOME_HOST=0.0.0.0
-      - META_TRONOME_PORT=8080
+      - META_TRONOME_PORT=8090
     restart: unless-stopped
 
 volumes:

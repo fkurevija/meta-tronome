@@ -44,7 +44,7 @@ class Settings:
     """Application settings, loaded from environment variables."""
 
     host: str = "127.0.0.1"
-    port: int = 8080
+    port: int = 8090
     cache_path: str = "/data/cache.db"
     services: dict[str, ServiceConfig] = field(default_factory=dict)
 
