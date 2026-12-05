@@ -30,8 +30,12 @@ class Stats:
         self.misses = 0
         self.upstream_errors = 0
         self.retries = 0
+        self.rejections: dict[str, int] = {}
 
-    def as_dict(self) -> dict[str, int | float]:
+    def record_rejection(self, reason: str) -> None:
+        self.rejections[reason] = self.rejections.get(reason, 0) + 1
+
+    def as_dict(self) -> dict[str, Any]:
         total = self.hits + self.misses
         hit_rate = (self.hits / total) if total else 0.0
         return {
@@ -40,6 +44,7 @@ class Stats:
             "hit_rate": round(hit_rate, 4),
             "upstream_errors": self.upstream_errors,
             "retries": self.retries,
+            "rejections": dict(sorted(self.rejections.items())),
         }
 
 
@@ -73,6 +78,52 @@ def make_query_key(
     }
     raw = repr(payload)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _preview(value: Any, limit: int = 300) -> str:
+    """Collapse whitespace and truncate text to fit on a single log line."""
+    if value is None:
+        return ""
+    text = value if isinstance(value, str) else repr(value)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _response_body_preview(response: httpx.Response, limit: int = 300) -> str:
+    try:
+        return _preview(response.text, limit)
+    except Exception:  # noqa: BLE001 - a preview failure must not affect the response
+        return ""
+
+
+def _log_rejection(
+    stats: Stats,
+    service: str,
+    method: str,
+    path: str,
+    reason: str,
+    *,
+    level: int = logging.WARNING,
+    status_code: int | None = None,
+    retry_after: float | None = None,
+    upstream_body: str | None = None,
+    exc: Exception | None = None,
+) -> None:
+    """Count and log a rejected request with the upstream reason for diagnostics."""
+    stats.record_rejection(reason)
+    logger.log(
+        level,
+        "rejected service=%s method=%s path=%s reason=%s status=%s retry_after=%s "
+        "upstream_body=%r exc=%r",
+        service,
+        method,
+        path,
+        reason,
+        status_code,
+        retry_after,
+        upstream_body,
+        _preview(exc) if exc is not None else None,
+    )
 
 
 @asynccontextmanager
@@ -223,9 +274,26 @@ async def _handle_request(
             last_exc = exc
             if attempt < max_retries:
                 stats.retries += 1
+                logger.info(
+                    "retrying service=%s method=%s path=%s attempt=%d/%d after request error: %s",
+                    service,
+                    method,
+                    path,
+                    attempt + 1,
+                    max_retries,
+                    _preview(exc),
+                )
                 await asyncio.sleep(2**attempt)
                 continue
-            logger.error("Upstream request failed: %s", exc)
+            _log_rejection(
+                stats,
+                service,
+                method,
+                path,
+                reason="upstream_request_failed",
+                level=logging.ERROR,
+                exc=exc,
+            )
             stats.upstream_errors += 1
             return JSONResponse(
                 {"error": "upstream_request_failed", "detail": str(exc)},
@@ -234,6 +302,15 @@ async def _handle_request(
 
         if upstream_response.status_code in (500, 502, 503, 504) and attempt < max_retries:
             stats.retries += 1
+            logger.info(
+                "retrying service=%s method=%s path=%s attempt=%d/%d after upstream %d",
+                service,
+                method,
+                path,
+                attempt + 1,
+                max_retries,
+                upstream_response.status_code,
+            )
             await asyncio.sleep(2**attempt)
             continue
 
@@ -241,6 +318,15 @@ async def _handle_request(
         break
 
     if last_response is None:
+        _log_rejection(
+            stats,
+            service,
+            method,
+            path,
+            reason="upstream_request_failed",
+            level=logging.ERROR,
+            exc=last_exc,
+        )
         stats.upstream_errors += 1
         return JSONResponse(
             {"error": "upstream_request_failed", "detail": str(last_exc)},
@@ -257,6 +343,16 @@ async def _handle_request(
         except ValueError:
             retry_seconds = 60.0
         await limiter.record_backoff(service, retry_seconds)
+        _log_rejection(
+            stats,
+            service,
+            method,
+            path,
+            reason="upstream_rate_limited",
+            status_code=upstream_response.status_code,
+            retry_after=retry_seconds,
+            upstream_body=_response_body_preview(upstream_response),
+        )
         return JSONResponse(
             {
                 "error": "upstream_rate_limited",
@@ -268,6 +364,18 @@ async def _handle_request(
         )
 
     if not upstream_response.is_success:
+        _log_rejection(
+            stats,
+            service,
+            method,
+            path,
+            reason=f"upstream_{upstream_response.status_code}",
+            level=logging.ERROR
+            if upstream_response.status_code >= 500
+            else logging.WARNING,
+            status_code=upstream_response.status_code,
+            upstream_body=_response_body_preview(upstream_response),
+        )
         stats.upstream_errors += 1
         return JSONResponse(
             {

@@ -70,6 +70,15 @@ All configuration via environment variables (copy from `.env.example`):
 
 Example service rate limits: `RATE_LIMIT_MUSICBRAINZ=1.1`, `RATE_LIMIT_DISCOGS=1.0`, `RATE_LIMIT_ACOUSTID=0.4`, `RATE_LIMIT_ITUNES=1.0`, `RATE_LIMIT_LRCLIB=1.0`.
 
+## Observability
+
+Rejections are logged with their upstream reason and counted per reason.
+
+- `GET /admin/stats` returns the cache plus upstream counters, including a `rejections` map keyed by reason, e.g. `{"upstream_503": 2, "upstream_rate_limited": 1, "upstream_request_failed": 1}`.
+- Each final rejection is logged at WARNING (4xx/429) or ERROR (5xx/502) with `service`, `method`, `path`, `reason`, `status`, `retry_after`, a truncated upstream body preview (`upstream_body`), and the exception (`exc`), e.g.:
+  `rejected service=musicbrainz method=GET path=/ws/2/recording/mbdiff_792468 reason=upstream_503 status=503 retry_after=None upstream_body='...' exc=None`
+- Transient failures that are retried (5xx or request errors) are logged at INFO before the retry; only the final outcome is counted as a rejection.
+
 ## Security
 
 - Binds to localhost by default; do not expose to a network without authentication

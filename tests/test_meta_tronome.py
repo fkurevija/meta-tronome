@@ -312,6 +312,48 @@ class TestProxyEndpoints:
         assert response.headers.get("Retry-After") == "30"
         assert response.json()["error"] == "upstream_rate_limited"
 
+    def test_rejection_counters_and_log(self, client, monkeypatch, caplog):
+        """Rejections are counted per reason and logged with upstream details."""
+        import logging as _logging
+
+        async def fake_429(**kwargs):
+            return httpx.Response(429, headers={"Retry-After": "5"}, text="slow down")
+
+        async def fake_503(**kwargs):
+            return httpx.Response(503, text="upstream boom")
+
+        async def fake_connerror(**kwargs):
+            raise httpx.ConnectError(
+                "boom", request=httpx.Request("GET", "https://example.com")
+            )
+
+        async def no_sleep(_delay):
+            pass
+
+        monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+        # 429 -> upstream_rate_limited
+        monkeypatch.setattr(client.app.state.upstream, "forward", fake_429)
+        assert client.get("/proxy/musicbrainz/artist?query=rl429").status_code == 429
+
+        # 5xx (retries exhausted) -> upstream_503, logged with upstream body
+        monkeypatch.setattr(client.app.state.upstream, "forward", fake_503)
+        with caplog.at_level(_logging.WARNING):
+            r = client.get("/proxy/musicbrainz/artist?query=rl503")
+        assert r.status_code == 503
+        assert "reason=upstream_503" in caplog.text
+        assert "status=503" in caplog.text
+        assert "upstream boom" in caplog.text
+
+        # Request failure -> upstream_request_failed
+        monkeypatch.setattr(client.app.state.upstream, "forward", fake_connerror)
+        assert client.get("/proxy/musicbrainz/artist?query=rlerr").status_code == 502
+
+        rejections = client.get("/admin/stats").json()["rejections"]
+        assert rejections["upstream_rate_limited"] == 1
+        assert rejections["upstream_503"] == 1
+        assert rejections["upstream_request_failed"] == 1
+
     def test_post_proxy(self, client, monkeypatch):
         async def fake_forward(**kwargs):
             assert kwargs["method"] == "POST"
