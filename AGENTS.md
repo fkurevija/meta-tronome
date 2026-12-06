@@ -119,6 +119,7 @@ All configuration via environment variables (see `.env.example`). Key variables:
 - `META_TRONOME_HOST` — bind address (default `127.0.0.1`)
 - `META_TRONOME_PORT` — bind port (default `8090`)
 - `META_TRONOME_CACHE_PATH` — path to SQLite cache (default `/data/cache.db`)
+- `METATRONE_TRANSPARENT` / `_HOST` / `_PORT` / `_CA_DIR` / `_HOSTS` — opt-in transparent HTTPS (MITM) listener, its CA directory, and extra host→origin routes (see README "Transparent HTTPS (opt-in)")
 - Per-service rate limits: `RATE_LIMIT_<SERVICE>` (e.g. `RATE_LIMIT_MUSICBRAINZ=1.1` seconds between requests)
 
 ---
