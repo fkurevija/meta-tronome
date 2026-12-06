@@ -110,13 +110,13 @@ A clear "Metadata proxy" doc containing:
 
 - The CA (if MITM is used) is a **trust anchor**: protect the key, scope to the metadata hostnames, distribute minimally, document rotation/revocation.
 - Transparent scope: dedicated network only; no global redirects.
-- Single point of failure: define the fallback (user-initiated per D2) and/or a second instance.
+- Single point of failure: fallback is direct + shared limiter (user-initiated per D2). An active-passive second instance is an optional, configurable (B) deployment -- not the default (A); see §14.
 - Egress: meta-tronome is direct (not gluetun); if VPN egress is ever required for metadata, that is a separate concern.
 
 ## 12. Build pieces (phased)
 
 - **Piece A — meta-tronome**: forward-proxy mode + single-base-URL reverse (infer service) + optional transparent mode (DNS + CA/SNI MITM) behind flags, scoped to the dedicated network. **Transparent-HTTPS (CA/MITM) is a build-now piece, not deferred.**
-- **Piece B — Blissful & UMM**: auto/explicit/direct backend resolution; auto-mode reachability → log/surface/ask fallback (per D2); preserve `NoOpWhenProxied` when proxied.
+- **Piece B — Blissful & UMM**: auto/explicit/direct backend resolution; auto-mode reachability → log/surface/ask fallback (per D2); preserve `NoOpWhenProxied` when proxied. `META_TRONOME_URLS` enables (B) active-passive failover (configurable); the default is (A) fallback-only.
 - **Piece C — docs + stack compose**: community doc, CA installer, DNS/stack templates, examples, limitations.
 - **Piece D — community distribution/onboarding**: per-runtime trust guide, examples, support/limitations messaging.
 
@@ -139,15 +139,29 @@ The meta-tronome side is implemented (`app/transparent.py`, `app/transparent_ca.
 - **D5** — Fallback limiter: existing `SharedRateLimiter` (confirmed).
 - **D6** — Default CA-free (reverse); CA opt-in for transparent HTTPS.
 
-## 14. Open / to confirm at implementation
+## 14. Decisions (open items resolved)
 
 Resolved by implementation:
 - Transparent HTTPS host set is **fixed at startup** (known hostnames); adding a host = update `METATRONE_TRANSPARENT_HOSTS`/service config + restart (cert rebuilt with the new SAN). No dynamic host list.
 - CA/route env-var names: `METATRONE_TRANSPARENT`, `METATRONE_TRANSPARENT_HOST`, `METATRONE_TRANSPARENT_PORT`, `METATRONE_TRANSPARENT_CA_DIR`, `METATRONE_TRANSPARENT_HOSTS`.
 
-Still open:
+Resolved (by decision/implementation):
 - Exact UX of the "ask the user" per app and whether the fallback is per-session or until re-enabled -- **resolved by implementation (Piece B)**: UMM prompts interactively (`04I._prompt_fallback`, default = fall back, cached per run); Blissful surfaces a notification (notifier hook) + the actionable meta-tronome toggle and falls back per-session (process lifetime).
 - CA distribution specifics per runtime/container -- **resolved**: `docs/ca-install-and-onboarding.md` (per-runtime trust, containers, per-app, rotation/revocation) + `scripts/install-ca.sh` / `scripts/install-ca.ps1` convenience installers (dry-run by default).
 - The stack-detection marker key -- **resolved**: `META_TRONOME_AUTO` (truthy = auto-proxy). Auto mode probes the proxy and falls back to direct + shared limiter on failure.
-- Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only) -- still open (not Piece B).
+- Second meta-tronome instance / active-passive for HA -- **resolved (decision)**: (A) fallback-only is the **default**; (B) active-passive is a **configurable opt-in**, not the default. The apps (UMM, Blissful) support `META_TRONOME_URLS` (comma-separated, primary first): they probe endpoints in order, use the first reachable, and fall back to direct + shared limiter only when all are unreachable. Deploy (B) by running a standby instance and setting `META_TRONOME_URLS=<primary>,<standby>` on the apps; the software default stays single-endpoint (A).
 - Precedence documented and implemented: stack marker > explicit config > direct+limiter.
+
+### HA (B) deployment (optional, not the default)
+
+Run a standby meta-tronome instance alongside the primary (same image; no
+cross-instance coordination is needed for active-passive). Point each app at both
+endpoints, primary first:
+
+    META_TRONOME_URLS=http://meta-tronome:8080,http://meta-tronome-2:8080
+
+The app probes the primary, then the standby, and uses the first reachable,
+falling back to direct + shared limiter only when both are down. Only one proxy
+is active per app at a time, so the single-choke-point rate-limit bucket is
+preserved. The software default is (A) fallback-only; (B) is enabled by setting
+this variable.
