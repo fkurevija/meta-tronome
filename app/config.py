@@ -26,6 +26,26 @@ def _env_int(key: str, default: int) -> int:
     return default
 
 
+def _env_bool(key: str, default: bool) -> bool:
+    value = os.environ.get(key)
+    if value is None:
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_extra_hosts(raw: str) -> dict[str, str]:
+    """Parse `host=origin,host2=origin2` into a mapping."""
+    hosts: dict[str, str] = {}
+    for part in raw.split(","):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        host, _, origin = part.partition("=")
+        if host.strip() and origin.strip():
+            hosts[host.strip()] = origin.strip()
+    return hosts
+
+
 @dataclass
 class ServiceConfig:
     """Configuration for a single upstream metadata service."""
@@ -46,12 +66,24 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8090
     cache_path: str = "/data/cache.db"
+    transparent_enabled: bool = False
+    transparent_host: str = "0.0.0.0"
+    transparent_port: int = 8443
+    transparent_ca_dir: str = "/data/transparent-ca"
+    transparent_extra_hosts: dict[str, str] = field(default_factory=dict)
     services: dict[str, ServiceConfig] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.host = os.environ.get("META_TRONOME_HOST", self.host)
         self.port = _env_int("META_TRONOME_PORT", self.port)
         self.cache_path = os.environ.get("META_TRONOME_CACHE_PATH", self.cache_path)
+        self.transparent_enabled = _env_bool("METATRONE_TRANSPARENT", self.transparent_enabled)
+        self.transparent_host = os.environ.get("METATRONE_TRANSPARENT_HOST", self.transparent_host)
+        self.transparent_port = _env_int("METATRONE_TRANSPARENT_PORT", self.transparent_port)
+        self.transparent_ca_dir = os.environ.get("METATRONE_TRANSPARENT_CA_DIR", self.transparent_ca_dir)
+        self.transparent_extra_hosts = _env_extra_hosts(
+            os.environ.get("METATRONE_TRANSPARENT_HOSTS", "")
+        )
 
     @classmethod
     def from_env(cls) -> Settings:

@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Install dependencies
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir --break-system-packages fastapi uvicorn httpx aiosqlite python-dotenv
+RUN pip install --no-cache-dir --break-system-packages fastapi uvicorn httpx aiosqlite python-dotenv cryptography
 
 # Copy application code
 COPY app/ ./app/
