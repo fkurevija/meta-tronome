@@ -80,6 +80,7 @@ Then:
 1. **Trust the CA** — install the generated `$METATRONE_TRANSPARENT_CA_DIR/ca.crt` into each client's trust store (or point `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` at it). Containers need the CA mounted/trusted; a client that doesn't trust it will reject the intercepted cert.
 2. **Redirect DNS/hosts** — point the metadata hostnames at the proxy (a `hosts` entry or the stack's DNS) while leaving the apps' base URLs and HTTPS untouched; the proxy terminates and re-originates TLS.
 3. **Persist the CA** — mount `METATRONE_TRANSPARENT_CA_DIR` as a volume so the CA/cert survives restarts (it is generated on first start).
+4. **Install the CA per runtime** — full per-runtime host/container/per-app guide: [docs/ca-install-and-onboarding.md](docs/ca-install-and-onboarding.md) (convenience installers: `scripts/install-ca.sh`, `scripts/install-ca.ps1`).
 
 ```
 App (real hostname, HTTPS)

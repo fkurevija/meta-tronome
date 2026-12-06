@@ -147,7 +147,7 @@ Resolved by implementation:
 
 Still open:
 - Exact UX of the "ask the user" per app and whether the fallback is per-session or until re-enabled -- **resolved by implementation (Piece B)**: UMM prompts interactively (`04I._prompt_fallback`, default = fall back, cached per run); Blissful surfaces a notification (notifier hook) + the actionable meta-tronome toggle and falls back per-session (process lifetime).
-- CA distribution specifics per runtime/container (onboarding docs, Piece C/D) -- still open.
+- CA distribution specifics per runtime/container -- **resolved**: `docs/ca-install-and-onboarding.md` (per-runtime trust, containers, per-app, rotation/revocation) + `scripts/install-ca.sh` / `scripts/install-ca.ps1` convenience installers (dry-run by default).
 - The stack-detection marker key -- **resolved**: `META_TRONOME_AUTO` (truthy = auto-proxy). Auto mode probes the proxy and falls back to direct + shared limiter on failure.
 - Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only) -- still open (not Piece B).
 - Precedence documented and implemented: stack marker > explicit config > direct+limiter.
