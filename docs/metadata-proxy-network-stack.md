@@ -1,6 +1,6 @@
 # Metadata Proxy Network Stack — Design
 
-- **Status:** Design — decisions settled (D1–D6); Piece A (meta-tronome: reverse/forward + transparent HTTPS MITM) is implemented; Blissful/UMM integration (Piece B) and community distribution (Piece D) are separate repos
+- **Status:** Design — decisions settled (D1–D6); Piece A (meta-tronome: reverse/forward + transparent HTTPS MITM) is implemented; Blissful/UMM integration (Piece B) is implemented in those repos (auto mode + D2 fallback); community distribution (Piece D) remains separate
 - **Date:** 2026-12-05
 - **Repo:** meta-tronome (proxy core); clients: Blissful, ultimate-music-manager (UMM)
 - **Related code:** `app/main.py`, `app/upstream.py`, `app/rate_limiter.py`, `app/transparent.py`, `app/transparent_ca.py`, `app/proxy_core.py`, Blissful `extend/shared_rate_limiter.py` + `extend/acoustid_client.py` + `extend/discogs_client.py`, UMM `shared_rate_limiter.py` / `04I_polish_and_enrich_v6.py` (`NoOpWhenProxied`)
@@ -146,6 +146,8 @@ Resolved by implementation:
 - CA/route env-var names: `METATRONE_TRANSPARENT`, `METATRONE_TRANSPARENT_HOST`, `METATRONE_TRANSPARENT_PORT`, `METATRONE_TRANSPARENT_CA_DIR`, `METATRONE_TRANSPARENT_HOSTS`.
 
 Still open:
-- Exact UX of the "ask the user" per app (UMM interactive prompt vs Blissful notification/setting) and whether the fallback is per-session or until re-enabled.
-- CA distribution specifics per runtime/container; the stack-detection marker key.
-- Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only).
+- Exact UX of the "ask the user" per app and whether the fallback is per-session or until re-enabled -- **resolved by implementation (Piece B)**: UMM prompts interactively (`04I._prompt_fallback`, default = fall back, cached per run); Blissful surfaces a notification (notifier hook) + the actionable meta-tronome toggle and falls back per-session (process lifetime).
+- CA distribution specifics per runtime/container (onboarding docs, Piece C/D) -- still open.
+- The stack-detection marker key -- **resolved**: `META_TRONOME_AUTO` (truthy = auto-proxy). Auto mode probes the proxy and falls back to direct + shared limiter on failure.
+- Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only) -- still open (not Piece B).
+- Precedence documented and implemented: stack marker > explicit config > direct+limiter.
