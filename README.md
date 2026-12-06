@@ -10,6 +10,7 @@ A single Docker container that sits between your apps and music metadata service
 - **Caching**: stores responses from MusicBrainz, Discogs, AcoustID, iTunes, LrcLib, and Shazam, keyed by a normalized query (artist + title + optional album/year/duration). Duplicate queries — even from different applications — are served from the cache without hitting the upstream API.
 - **Rate limiting**: enforces per-service minimum intervals so a burst of lookups across multiple applications is spread out. Configurable per service via environment variables.
 - **Single source of truth**: one process owns both the cache and the rate limiter, so there's no shared-file locking or cross-process coordination needed.
+- **Optional transparent HTTPS (MITM)**: opt-in mode that intercepts TLS with a local CA, so apps keep their real hostnames and HTTPS metadata is cached end-to-end. Requires trusting the generated CA; the default remains CA-free reverse proxying.
 
 ## Architecture
 
@@ -34,6 +35,8 @@ MusicBrainz  Discogs   AcoustID    iTunes/LrcLib
 
 Requests flow through the proxy: cache lookup first (hit returns immediately, no rate-limit budget consumed), miss → acquire rate-limit slot → forward to upstream → cache response → return.
 
+The diagram above is the default **reverse** path (CA-free: the proxy re-originates upstream TLS, so the client↔proxy hop stays plain HTTP). An opt-in **transparent HTTPS** mode instead intercepts TLS with a local CA while apps keep their real hostnames — see [Transparent HTTPS](#transparent-https-opt-in) below.
+
 ## Quick Start
 
 Pull the published image from Docker Hub and run it:
@@ -57,6 +60,44 @@ Then point your apps' metadata API base URLs at `http://127.0.0.1:8090/proxy/<se
 Blissful and UMM take the base URL `http://127.0.0.1:8090` and append the
 `/proxy/<service>/` path themselves.
 
+## Transparent HTTPS (opt-in)
+
+Intercepts TLS so apps keep their real hostnames and HTTPS metadata is cached end-to-end. On first start the proxy generates a local CA and a multi-SAN leaf cert for the configured host names; clients must trust that CA. This is additive to the default CA-free reverse mode.
+
+Enable it (environment variables — see [Configuration](#configuration) and `.env.example`):
+
+```bash
+METATRONE_TRANSPARENT=1
+METATRONE_TRANSPARENT_HOST=0.0.0.0
+METATRONE_TRANSPARENT_PORT=8443
+METATRONE_TRANSPARENT_CA_DIR=/data/transparent-ca
+# host=origin pairs for services not covered by a configured service (comma-separated):
+METATRONE_TRANSPARENT_HOSTS=musicbrainz.org=https://musicbrainz.org,api.discogs.com=https://api.discogs.com
+```
+
+Then:
+
+1. **Trust the CA** — install the generated `$METATRONE_TRANSPARENT_CA_DIR/ca.crt` into each client's trust store (or point `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` at it). Containers need the CA mounted/trusted; a client that doesn't trust it will reject the intercepted cert.
+2. **Redirect DNS/hosts** — point the metadata hostnames at the proxy (a `hosts` entry or the stack's DNS) while leaving the apps' base URLs and HTTPS untouched; the proxy terminates and re-originates TLS.
+3. **Persist the CA** — mount `METATRONE_TRANSPARENT_CA_DIR` as a volume so the CA/cert survives restarts (it is generated on first start).
+
+```
+App (real hostname, HTTPS)
+   │  DNS/hosts → meta-tronome:8443
+   ▼
+┌───────────────────┐  TLS terminated with local CA  ┌──────────────────┐
+│   meta-tronome    │───────────────────────────────│  upstream (real   │
+│  (MITM, cached,   │                               │  TLS)            │
+│   rate-limited)   │                               │                  │
+└───────────────────┘                               └──────────────────┘
+```
+
+Notes:
+
+- Hostnames are a **fixed set known at startup** — add one by updating `METATRONE_TRANSPARENT_HOSTS`/service config and restarting (the cert is rebuilt with the new SAN). There is no dynamic/discovery cert.
+- The generated CA is a **trust anchor** — protect `METATRONE_TRANSPARENT_CA_DIR` (it can intercept the routed hosts while the mode is on).
+- Design: [docs/metadata-proxy-network-stack.md](docs/metadata-proxy-network-stack.md).
+
 ## Configuration
 
 All configuration via environment variables (copy from `.env.example`):
@@ -66,6 +107,11 @@ All configuration via environment variables (copy from `.env.example`):
 | `META_TRONOME_HOST` | `127.0.0.1` | Bind address |
 | `META_TRONOME_PORT` | `8090` | Bind port |
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
+| `METATRONE_TRANSPARENT` | `false` | Enable the transparent HTTPS (MITM) listener |
+| `METATRONE_TRANSPARENT_HOST` | `0.0.0.0` | Transparent listener bind address |
+| `METATRONE_TRANSPARENT_PORT` | `8443` | Transparent listener port |
+| `METATRONE_TRANSPARENT_CA_DIR` | `/data/transparent-ca` | CA directory (CA + cert generated on first start) |
+| `METATRONE_TRANSPARENT_HOSTS` | (empty) | Extra `host=origin` routes, comma-separated |
 | `RATE_LIMIT_<SERVICE>` | service-specific | Min seconds between requests per service |
 
 Example service rate limits: `RATE_LIMIT_MUSICBRAINZ=1.1`, `RATE_LIMIT_DISCOGS=1.0`, `RATE_LIMIT_ACOUSTID=0.4`, `RATE_LIMIT_ITUNES=1.0`, `RATE_LIMIT_LRCLIB=1.0`.
@@ -84,6 +130,7 @@ Rejections are logged with their upstream reason and counted per reason.
 - Binds to localhost by default; do not expose to a network without authentication
 - No secrets stored in the proxy — it forwards requests using your credentials
 - Cache contains only public metadata; treat the DB as private (contains query patterns)
+- If transparent HTTPS (MITM) is enabled, the generated CA is a **trust anchor** — protect the CA directory (it can intercept the routed hostnames while the mode is on)
 - See [SECURITY.md](SECURITY.md) for details
 
 ## Contributing

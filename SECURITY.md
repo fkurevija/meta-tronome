@@ -11,6 +11,7 @@ meta-tronome is a forward proxy that caches third-party metadata API responses a
 - **Atomic cache writes** — SQLite writes are atomic; a crash cannot corrupt the cache
 - **Cache is non-sensitive metadata** — third-party metadata responses are public-ish data, but the cache DB should still be treated as private (contains query patterns)
 - **Rate limiting is fail-closed** — if the rate limiter cannot acquire a slot, requests wait or fail rather than bypassing
+- **Transparent CA is a trust anchor** — when transparent HTTPS (MITM) is enabled, the generated CA can intercept the routed hostnames; protect the CA directory and rotate/regenerate it if compromised
 
 ## Security model
 
