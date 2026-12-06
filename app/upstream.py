@@ -69,3 +69,34 @@ class UpstreamClient:
             data=data,
             headers=request_headers,
         )
+
+    async def forward_url(
+        self,
+        url: str,
+        method: str,
+        params: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
+        data: Any = None,
+        headers: dict[str, str] | None = None,
+        service_config: ServiceConfig | None = None,
+    ) -> httpx.Response:
+        """Forward to an explicit full URL (used by the transparent proxy, which
+        re-originates to origin + the client's full path rather than the service base_url)."""
+        request_headers = dict(headers or {})
+        if "User-Agent" not in request_headers:
+            request_headers["User-Agent"] = (
+                os.environ.get("META_TRONOME_DEFAULT_USER_AGENT")
+                or "MetaTronome/0.1"
+            )
+        if service_config and service_config.auth_env_var:
+            token = os.environ.get(service_config.auth_env_var)
+            if token and service_config.auth_header:
+                request_headers[service_config.auth_header] = token
+        return await self._client.request(
+            method,
+            url,
+            params=params,
+            json=json_body,
+            data=data,
+            headers=request_headers,
+        )

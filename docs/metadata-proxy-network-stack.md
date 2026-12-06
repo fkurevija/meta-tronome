@@ -1,9 +1,9 @@
 # Metadata Proxy Network Stack — Design
 
-- **Status:** Design — decisions settled (D1–D6); implementation pending
+- **Status:** Design — decisions settled (D1–D6); Piece A (meta-tronome: reverse/forward + transparent HTTPS MITM) is implemented; Blissful/UMM integration (Piece B) and community distribution (Piece D) are separate repos
 - **Date:** 2026-12-05
 - **Repo:** meta-tronome (proxy core); clients: Blissful, ultimate-music-manager (UMM)
-- **Related code:** `app/main.py`, `app/upstream.py`, `app/rate_limiter.py`, Blissful `extend/shared_rate_limiter.py` + `extend/acoustid_client.py` + `extend/discogs_client.py`, UMM `shared_rate_limiter.py` / `04I_polish_and_enrich_v6.py` (`NoOpWhenProxied`)
+- **Related code:** `app/main.py`, `app/upstream.py`, `app/rate_limiter.py`, `app/transparent.py`, `app/transparent_ca.py`, `app/proxy_core.py`, Blissful `extend/shared_rate_limiter.py` + `extend/acoustid_client.py` + `extend/discogs_client.py`, UMM `shared_rate_limiter.py` / `04I_polish_and_enrich_v6.py` (`NoOpWhenProxied`)
 
 ## 1. Overview
 
@@ -120,6 +120,16 @@ A clear "Metadata proxy" doc containing:
 - **Piece C — docs + stack compose**: community doc, CA installer, DNS/stack templates, examples, limitations.
 - **Piece D — community distribution/onboarding**: per-runtime trust guide, examples, support/limitations messaging.
 
+### Implementation status (Piece A — meta-tronome, this repo)
+
+The meta-tronome side is implemented (`app/transparent.py`, `app/transparent_ca.py`, `app/proxy_core.py`; wired into `app/main.py`). Transparent HTTPS (MITM) works as designed:
+
+- **Env vars**: `METATRONE_TRANSPARENT=1` enables the MITM listener; `METATRONE_TRANSPARENT_HOST`/`_PORT` set the bind address (default `0.0.0.0:8443`); `METATRONE_TRANSPARENT_CA_DIR` is the CA directory (a CA plus a per-host leaf cert are generated on first start); `METATRONE_TRANSPARENT_HOSTS="host=origin,..."` adds explicit host→origin routes alongside the configured services.
+- **Cert model**: one CA issues a single leaf cert with a multi-SAN subject covering every routed hostname, so one listener port serves all of them. The hostnames are a **fixed set known at startup** — adding a host requires updating `METATRONE_TRANSPARENT_HOSTS` (or the service config) and restarting, since the cert is rebuilt with the new SAN. There is no dynamic/hostname-discovery cert; this keeps trust simple and matches the known-hostnames constraint.
+- **Routing**: each connection is parsed (HTTP/1.1, origin-form), the `Host` header selects the origin, the request is forwarded with the service's auth, rate-limited per service, cached (JSON), and returned. One request per connection (simple and correct for these metadata APIs).
+- **Trust**: clients must trust the generated CA (install the CA cert per runtime) — the documented "zero-config transparency ⇒ MITM + CA" consequence.
+- **Verified by**: integration tests (`tests/test_transparent.py`) that run a real HTTPS upstream through the MITM proxy and assert caching (a second identical request is served from cache without hitting upstream), per-service rate limiting, unknown-host 404, and that a different path is a fresh upstream call.
+
 ## 13. Decisions (settled)
 
 - **D1** — "On the stack" detection: stack-set env/marker (not network sniffing).
@@ -131,6 +141,11 @@ A clear "Metadata proxy" doc containing:
 
 ## 14. Open / to confirm at implementation
 
+Resolved by implementation:
+- Transparent HTTPS host set is **fixed at startup** (known hostnames); adding a host = update `METATRONE_TRANSPARENT_HOSTS`/service config + restart (cert rebuilt with the new SAN). No dynamic host list.
+- CA/route env-var names: `METATRONE_TRANSPARENT`, `METATRONE_TRANSPARENT_HOST`, `METATRONE_TRANSPARENT_PORT`, `METATRONE_TRANSPARENT_CA_DIR`, `METATRONE_TRANSPARENT_HOSTS`.
+
+Still open:
 - Exact UX of the "ask the user" per app (UMM interactive prompt vs Blissful notification/setting) and whether the fallback is per-session or until re-enabled.
-- CA distribution specifics per runtime/container; exact env-var names and marker key.
+- CA distribution specifics per runtime/container; the stack-detection marker key.
 - Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only).
