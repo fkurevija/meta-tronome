@@ -1,0 +1,136 @@
+# Metadata Proxy Network Stack — Design
+
+- **Status:** Design — decisions settled (D1–D6); implementation pending
+- **Date:** 2026-12-05
+- **Repo:** meta-tronome (proxy core); clients: Blissful, ultimate-music-manager (UMM)
+- **Related code:** `app/main.py`, `app/upstream.py`, `app/rate_limiter.py`, Blissful `extend/shared_rate_limiter.py` + `extend/acoustid_client.py` + `extend/discogs_client.py`, UMM `shared_rate_limiter.py` / `04I_polish_and_enrich_v6.py` (`NoOpWhenProxied`)
+
+## 1. Overview
+
+meta-tronome is a standalone caching + rate-limiting reverse/forward proxy for music metadata services (MusicBrainz, Discogs, AcoustID, iTunes, LrcLib, Shazam). Today only Blissful and UMM are explicitly wired to it. This design makes meta-tronome **ship standalone** and lets any app route its metadata through it with minimal or no app changes, via a dedicated, opt-in **network stack**. Blissful and UMM treat it as **optional** with a clear, user-aware fallback.
+
+### Goals
+- meta-tronome runs standalone (no dependency on Blissful/UMM).
+- A dedicated, opt-in network stack for metadata proxying.
+- Multiple access modes; **CA-free by default**, with CA/transparent-TLS as an opt-in.
+- Blissful/UMM: auto-proxy when on the stack; explicit via UI/`.env`; else direct + shared rate limiter.
+- Documentation so adopting the transparent/CA options is an informed choice (no misconceptions).
+
+### Non-goals
+- Not a general HTTP cache for arbitrary traffic — scoped to the known metadata services (+ configurable hosts).
+- Does not defeat certificate pinning or hardcoded/non-configurable endpoints.
+
+## 2. Current state (verified on media-of-moria)
+
+- **meta-tronome**: container on `media-servers_media` (10.50.0.0/24), listens 8090, published only on host `127.0.0.1:8090`; reachable container-to-container as `meta-tronome:8090`.
+- **Blissful** (container): `meta_tronome_url: http://meta-tronome:8090`, appends `/proxy/<service>/...`; uses `SharedRateLimiter` on the direct path and skips it when proxied.
+- **UMM** (host script, not a container): `META_TRONOME_URL=http://127.0.0.1:8090`, same `/proxy/<service>/` convention; `NoOpWhenProxied(SharedRateLimiter())`.
+- **~40 other containers** on the same network (sonarr, radarr, lidarr, navidrome, kometa, bazarr, audiobookshelf, mixarr, …) — none reference meta-tronome; they call upstreams directly.
+- **Egress**: `gluetun` (WireGuard/ProtonVPN) carries some traffic; meta-tronome itself egresses direct from the host (not behind gluetun). No container sets `HTTP(S)_PROXY`/`ALL_PROXY`. Some services use `extra_hosts` for host overrides. All metadata services are **HTTPS**.
+- **Deployed**: rejection logging (reason/status/Retry-After/body preview per rejection) + `/admin/stats` `rejections` map (commit 6283dfd) — used for diagnostics.
+
+## 3. Access modes (how an app's traffic reaches meta-tronome)
+
+| Mode | How the app reaches meta-tronome | CA needed? | HTTPS upstream cached? | Notes |
+|------|--------------------------------|-----------|----------------------|-------|
+| **Reverse** (default) | App sets its metadata base URL to meta-tronome (one base URL; meta-tronome infers the service from Host/path). | No | **Yes** — meta-tronome does the upstream TLS itself | Client↔proxy is plain HTTP on the network. Main no-CA path for HTTPS metadata. |
+| **Forward** | App sets `HTTP(S)_PROXY=http://meta-tronome:8090`. | No (proxy hop) | HTTP yes; **HTTPS = CONNECT tunnel (no body cache)** unless MITM | Generic option; not the main HTTPS path without MITM. |
+| **Transparent HTTP** | DNS/hosts override sends the metadata hostnames to meta-tronome; app keeps real hostnames, plaintext. | No | n/a (client uses plaintext) | Rare for these HTTPS services. |
+| **Transparent HTTPS (MITM)** | DNS/hosts override; app keeps real hostnames over HTTPS; meta-tronome terminates TLS with a per-host cert from a local CA. | **Yes** (client must trust the CA) | **Yes** | Opt-in; build-now piece. Full caching + rate-limit. |
+
+Notes:
+- **Reverse** is the primary no-CA path: the proxy re-originates the upstream request, so it sees everything and caches HTTPS fine, while the client↔proxy hop stays plain HTTP (no CA).
+- **Forward** without MITM only tunnels HTTPS (no body visibility), so it does not cache HTTPS metadata unless combined with MITM.
+
+## 4. The CA boundary (explicit, documented)
+
+- **Default is CA-free**: reverse mode. Client↔proxy is HTTP; the proxy owns upstream TLS. No client CA, full caching.
+- **The CA is only for transparent HTTPS interception** — opt-in, clearly labeled, with install + per-runtime trust instructions.
+- **Headline misconception to document**: "no CA" and "zero app config" do not fully coincide for HTTPS metadata. No-CA full caching means the app must use meta-tronome as its metadata endpoint (reverse). Zero-config transparency means MITM + CA. The docs will state this plainly.
+
+## 5. The dedicated network stack
+
+- An opt-in compose stack containing:
+  - A dedicated Docker network (e.g. `meta-proxy`).
+  - meta-tronome, attached with upstream egress.
+  - **Optional** DNS component that resolves the known metadata hostnames to meta-tronome (for transparent mode).
+  - **Optional** CA/terminator for HTTPS-transparent (MITM) mode.
+- Apps opt in by joining the network and/or being started by the stack. Apps not on it are untouched — **no global redirects**, so unrelated apps cannot break.
+- The stack is a convenience over standalone meta-tronome; it is not a requirement.
+- **Scoping (decision): transparent DNS is dedicated-network-only.** Do not broadly override hostnames; only opted-in apps on the stack are affected.
+
+## 6. Blissful & UMM integration
+
+A metadata backend with this resolution order, applied to **both** apps:
+
+1. **On the meta-proxy stack** (detected via a stack-set marker/env) → **auto-proxy** through meta-tronome (assume desired; the stack wires it, no user action).
+2. **Else, explicitly configured** via UI or `.env` (base URL or proxy URL) → **proxy** through meta-tronome.
+3. **Else** → **direct** upstream calls using the existing `SharedRateLimiter` (today's direct path).
+
+- **Auto-mode failure (decision):** if meta-tronome is unreachable in auto mode, **log + surface an error and ask the user whether to fall back to direct + shared limiter** — no silent fallback. UX per app: UMM (CLI) prompts; Blissful (GUI) surfaces a notification/actionable setting. The fallback is a user choice, not automatic.
+- When proxied, the local limiter is **skipped / NoOp'd** (the proxy owns limiting) — current behavior preserved.
+- **Detection (decision):** a stack-set env var / marker is the signal — predictable and documented, **not** network-membership sniffing.
+- **Config surface:** env vars + UI toggle; precedence documented (stack marker > explicit > direct+limiter).
+- **Fallback limiter (confirmed):** the existing `SharedRateLimiter` (file-backed/shared state) — the direct-path fallback already implemented, used only when not proxied.
+
+## 7. Adoption tiers
+
+| Tier | Setup | CA | HTTPS metadata cached? | Integration needed |
+|------|-------|----|------------------------|--------------------|
+| 0 — Direct | none | — | no (calls upstream directly) | none |
+| 1 — Reverse (no CA) | point metadata base URL at meta-tronome | no | **yes** | configure base URL (one) |
+| 2 — Forward (no CA) | set `HTTP(S)_PROXY` | no | HTTP yes; HTTPS tunnels (no cache) unless MITM | set proxy env |
+| 3 — Transparent HTTPS (CA) | DNS override + install CA (stack) | **yes** | **yes** | one-time CA install + DNS/stack; no app config |
+
+## 8. Documentation & onboarding (first-class)
+
+A clear "Metadata proxy" doc containing:
+- What it is; an **"I want X → do Y"** guide.
+- Per-mode setup: reverse / forward / transparent-HTTP / transparent-HTTPS+CA.
+- CA install + per-runtime trust (host system store; container `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` or mounted bundle; apps with custom-CA support).
+- Network-stack setup; scoping and security.
+- **Limitations** section.
+- **"What you're choosing" callouts** for: CA/MITM (trust anchor, cert pinning, ops burden), transparent scope (opted-in apps only), single-point-of-failure, and app compatibility (needs a configurable base URL, proxy env, or DNS+trust; pinned/hardcoded endpoints will not transparently work).
+- **Misconception guards**: no-CA ≠ zero-config for HTTPS; forward-proxy HTTPS is a tunnel unless MITM; the stack is optional; meta-tronome is standalone.
+
+## 9. Decoupling & shipping
+
+- **meta-tronome**: standalone image; no deps on Blissful/UMM.
+- **Blissful / UMM**: optional proxy backend + direct fallback; ship independently.
+- Optional **full-stack compose** (meta-tronome + optional DNS/CA + auto-wired Blissful/UMM) — convenience, not a requirement.
+- The proxy HTTP API + `/health` + `/admin/stats` is the contract; document compatibility.
+
+## 10. Rate limiting & observability
+
+- **Proxied**: limiting is centralized at meta-tronome. One choke point → one upstream egress → one shared bucket (matches the per-WAN-IP intent; per-service confirmed acceptable).
+- **Direct/fallback**: existing `SharedRateLimiter`.
+- **Observability**: the deployed rejection logging + `/admin/stats` `rejections` map give per-mode validation and catch DNS/CA/mode issues.
+
+## 11. Security
+
+- The CA (if MITM is used) is a **trust anchor**: protect the key, scope to the metadata hostnames, distribute minimally, document rotation/revocation.
+- Transparent scope: dedicated network only; no global redirects.
+- Single point of failure: define the fallback (user-initiated per D2) and/or a second instance.
+- Egress: meta-tronome is direct (not gluetun); if VPN egress is ever required for metadata, that is a separate concern.
+
+## 12. Build pieces (phased)
+
+- **Piece A — meta-tronome**: forward-proxy mode + single-base-URL reverse (infer service) + optional transparent mode (DNS + CA/SNI MITM) behind flags, scoped to the dedicated network. **Transparent-HTTPS (CA/MITM) is a build-now piece, not deferred.**
+- **Piece B — Blissful & UMM**: auto/explicit/direct backend resolution; auto-mode reachability → log/surface/ask fallback (per D2); preserve `NoOpWhenProxied` when proxied.
+- **Piece C — docs + stack compose**: community doc, CA installer, DNS/stack templates, examples, limitations.
+- **Piece D — community distribution/onboarding**: per-runtime trust guide, examples, support/limitations messaging.
+
+## 13. Decisions (settled)
+
+- **D1** — "On the stack" detection: stack-set env/marker (not network sniffing).
+- **D2** — Auto-mode unreachable: log + surface error and **ask the user** whether to fall back to direct + shared limiter (no silent fallback).
+- **D3** — Transparent HTTPS (CA/MITM) is **in scope, build now**.
+- **D4** — Transparent DNS scope: **dedicated network only**.
+- **D5** — Fallback limiter: existing `SharedRateLimiter` (confirmed).
+- **D6** — Default CA-free (reverse); CA opt-in for transparent HTTPS.
+
+## 14. Open / to confirm at implementation
+
+- Exact UX of the "ask the user" per app (UMM interactive prompt vs Blissful notification/setting) and whether the fallback is per-session or until re-enabled.
+- CA distribution specifics per runtime/container; exact env-var names and marker key.
+- Whether a second meta-tronome instance / active-passive is wanted for HA (vs fallback-only).
