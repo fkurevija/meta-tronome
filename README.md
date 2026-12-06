@@ -35,7 +35,11 @@ MusicBrainz  Discogs   AcoustID    iTunes/LrcLib
 
 Requests flow through the proxy: cache lookup first (hit returns immediately, no rate-limit budget consumed), miss → acquire rate-limit slot → forward to upstream → cache response → return.
 
-The diagram above is the default **reverse** path (CA-free: the proxy re-originates upstream TLS, so the client↔proxy hop stays plain HTTP). An opt-in **transparent HTTPS** mode instead intercepts TLS with a local CA while apps keep their real hostnames — see [Transparent HTTPS](#transparent-https-opt-in) below.
+The diagram above is the default **reverse** path (CA-free: the proxy re-originates upstream TLS, so the client↔proxy hop stays plain HTTP). An opt-in **transparent HTTPS** mode instead intercepts TLS with a local CA while apps keep their real hostnames.
+
+## Modes
+
+meta-tronome serves apps several ways: **reverse** (default, CA-free), **transparent HTTPS / MITM** (opt-in, docker-only), **forward** (no CA), and **direct** (the fallback when the proxy is down). For redundancy you can run a **primary + standby pair**; when **both** are down, clients fall back to **direct** (never to a third proxy). Per-mode setup, the docker-only network stack (resolver + shared CA/cache), the HA failover, and "what you're choosing" callouts are in the full **[Modes guide](docs/modes.md)**. Design rationale: [docs/metadata-proxy-network-stack.md](docs/metadata-proxy-network-stack.md); CA-trust steps: [docs/ca-install-and-onboarding.md](docs/ca-install-and-onboarding.md).
 
 ## Quick Start
 
@@ -62,14 +66,14 @@ Blissful and UMM take the base URL `http://127.0.0.1:8090` and append the
 
 ## Transparent HTTPS (opt-in)
 
-Intercepts TLS so apps keep their real hostnames and HTTPS metadata is cached end-to-end. On first start the proxy generates a local CA and a multi-SAN leaf cert for the configured host names; clients must trust that CA. This is additive to the default CA-free reverse mode.
+Intercepts TLS so apps keep their real hostnames and HTTPS metadata is cached end-to-end. On first start the proxy generates a local CA and a multi-SAN leaf cert for the configured host names; clients must trust that CA. This is **docker-only** (the redirect is the stack's network + DNS resolver, never a host DNS hijack) and additive to the default CA-free reverse mode. In a primary + standby deployment the pair shares one CA + cache; when **both** are down, clients fall back to **direct** (real upstream), not to a third proxy.
 
 Enable it (environment variables — see [Configuration](#configuration) and `.env.example`):
 
 ```bash
 METATRONE_TRANSPARENT=1
 METATRONE_TRANSPARENT_HOST=0.0.0.0
-METATRONE_TRANSPARENT_PORT=8443
+METATRONE_TRANSPARENT_PORT=443        # 443 on the pair; 8443 is the standalone default
 METATRONE_TRANSPARENT_CA_DIR=/data/transparent-ca
 # host=origin pairs for services not covered by a configured service (comma-separated):
 METATRONE_TRANSPARENT_HOSTS=musicbrainz.org=https://musicbrainz.org,api.discogs.com=https://api.discogs.com
@@ -77,9 +81,9 @@ METATRONE_TRANSPARENT_HOSTS=musicbrainz.org=https://musicbrainz.org,api.discogs.
 
 Then:
 
-1. **Trust the CA** — install the generated `$METATRONE_TRANSPARENT_CA_DIR/ca.crt` into each client's trust store (or point `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` at it). Containers need the CA mounted/trusted; a client that doesn't trust it will reject the intercepted cert.
-2. **Redirect DNS/hosts** — point the metadata hostnames at the proxy (a `hosts` entry or the stack's DNS) while leaving the apps' base URLs and HTTPS untouched; the proxy terminates and re-originates TLS.
-3. **Persist the CA** — mount `METATRONE_TRANSPARENT_CA_DIR` as a volume so the CA/cert survives restarts (it is generated on first start).
+1. **Trust the CA** — install the generated `$METATRONE_TRANSPARENT_CA_DIR/ca.crt` into each client's trust store (or point `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` at it). Containers need the CA mounted/trusted; a client that doesn't trust it will reject the intercepted cert. For clients that also make non-metadata calls (Lidarr, Spotify, GitHub), point them at a **combined bundle** (meta-tronome CA + your existing roots) so those keep working un-intercepted — see [docs/ca-install-and-onboarding.md](docs/ca-install-and-onboarding.md).
+2. **Redirect DNS/hosts via the stack's resolver** — on the dedicated network, a health-aware resolver points the metadata hostnames at the proxy (primary → standby → real upstream only when both are down) while leaving the apps' base URLs and HTTPS untouched; the proxy terminates and re-originates TLS. Only opted-in apps on the network are affected (no global redirects).
+3. **Persist + share the CA** — mount `METATRONE_TRANSPARENT_CA_DIR` as a volume so the CA/cert survives restarts, and share the same CA/cache across a primary + standby (one choke point).
 4. **Install the CA per runtime** — full per-runtime host/container/per-app guide: [docs/ca-install-and-onboarding.md](docs/ca-install-and-onboarding.md) (convenience installers: `scripts/install-ca.sh`, `scripts/install-ca.ps1`).
 
 ```
@@ -97,7 +101,9 @@ Notes:
 
 - Hostnames are a **fixed set known at startup** — add one by updating `METATRONE_TRANSPARENT_HOSTS`/service config and restarting (the cert is rebuilt with the new SAN). There is no dynamic/discovery cert.
 - The generated CA is a **trust anchor** — protect `METATRONE_TRANSPARENT_CA_DIR` (it can intercept the routed hosts while the mode is on).
-- Design: [docs/metadata-proxy-network-stack.md](docs/metadata-proxy-network-stack.md).
+- **HA + failover:** run a primary + standby (shared CA/cache) or point apps at both (`META_TRONOME_URLS`); when **both** are down, clients fall back to **direct**. The pair publishes reverse host ports `127.0.0.1:8090` (primary) / `8091` (standby) for the no-CA/reverse path.
+- **Docker-only:** the redirect is network-scoped (docker), not a host DNS hijack — unrelated host processes are unaffected.
+- Design: [docs/metadata-proxy-network-stack.md](docs/metadata-proxy-network-stack.md) · [Modes guide](docs/modes.md)
 
 ## Configuration
 
@@ -108,9 +114,10 @@ All configuration via environment variables (copy from `.env.example`):
 | `META_TRONOME_HOST` | `127.0.0.1` | Bind address |
 | `META_TRONOME_PORT` | `8090` | Bind port |
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
+| `META_TRONOME_URLS` | (empty) | HA: comma-separated endpoints, primary first; the app probes `/health` and falls back to direct when all are down |
 | `METATRONE_TRANSPARENT` | `false` | Enable the transparent HTTPS (MITM) listener |
 | `METATRONE_TRANSPARENT_HOST` | `0.0.0.0` | Transparent listener bind address |
-| `METATRONE_TRANSPARENT_PORT` | `8443` | Transparent listener port |
+| `METATRONE_TRANSPARENT_PORT` | `8443` (443 on the pair) | Transparent listener port |
 | `METATRONE_TRANSPARENT_CA_DIR` | `/data/transparent-ca` | CA directory (CA + cert generated on first start) |
 | `METATRONE_TRANSPARENT_HOSTS` | (empty) | Extra `host=origin` routes, comma-separated |
 | `RATE_LIMIT_<SERVICE>` | service-specific | Min seconds between requests per service |

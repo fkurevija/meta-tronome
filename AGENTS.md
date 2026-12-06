@@ -120,7 +120,10 @@ All configuration via environment variables (see `.env.example`). Key variables:
 - `META_TRONOME_PORT` — bind port (default `8090`)
 - `META_TRONOME_CACHE_PATH` — path to SQLite cache (default `/data/cache.db`)
 - `METATRONE_TRANSPARENT` / `_HOST` / `_PORT` / `_CA_DIR` / `_HOSTS` — opt-in transparent HTTPS (MITM) listener, its CA directory, and extra host→origin routes (see README "Transparent HTTPS (opt-in)")
+- `META_TRONOME_URLS` — HA failover: comma-separated endpoints, primary first; the app probes `/health` and falls back to direct only when all are down (never to a third proxy)
 - Per-service rate limits: `RATE_LIMIT_<SERVICE>` (e.g. `RATE_LIMIT_MUSICBRAINZ=1.1` seconds between requests)
+
+Network stack / modes: the docker-only transparent stack (a DNS resolver that hijacks the metadata hosts → primary → standby → direct-when-both-down, a shared CA/cache, and a combined CA bundle for non-metadata traffic) is covered in [docs/modes.md](docs/modes.md); design decisions in [docs/metadata-proxy-network-stack.md](docs/metadata-proxy-network-stack.md).
 
 ---
 

@@ -1,15 +1,56 @@
+# meta-tronome — runs a primary + standby pair on the `meta-proxy` network, sharing one
+# CA + cache (single choke point). Reverse (CA-free) is the DEFAULT; transparent HTTPS (MITM)
+# is OFF (the METATRONE_TRANSPARENT_* values are commented). Reverse host ports:
+# 127.0.0.1:8090 (primary) / 127.0.0.1:8091 (standby).
+# For the docker-only transparent network stack (DNS resolver + shared CA + combined CA
+# bundle), see docs/modes.md.
 services:
-  meta-tronome:
+  meta-tronome-primary:
     image: fkurevija/meta-tronome:latest
     # build: .  # uncomment to build locally instead of pulling
+    container_name: meta-tronome-primary
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
-      - meta-tronome-cache:/data
+      - mt-ca:/ca
+      - mt-cache:/data
     environment:
       - META_TRONOME_HOST=0.0.0.0
       - META_TRONOME_PORT=8090
+      # --- Transparent HTTPS (MITM): OFF by default. Uncomment to enable (docker-only stack). ---
+      # - METATRONE_TRANSPARENT=1
+      # - METATRONE_TRANSPARENT_HOST=0.0.0.0
+      # - METATRONE_TRANSPARENT_PORT=443
+      # - METATRONE_TRANSPARENT_CA_DIR=/ca
+    networks:
+      - meta-proxy
+
+  meta-tronome-standby:
+    image: fkurevija/meta-tronome:latest
+    container_name: meta-tronome-standby
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:8091:8090"
+    volumes:
+      - mt-ca:/ca
+      - mt-cache:/data
+    environment:
+      - META_TRONOME_HOST=0.0.0.0
+      - META_TRONOME_PORT=8090
+      # --- Transparent HTTPS (MITM): OFF by default (same as primary). ---
+      # - METATRONE_TRANSPARENT=1
+      # - METATRONE_TRANSPARENT_HOST=0.0.0.0
+      # - METATRONE_TRANSPARENT_PORT=443
+      # - METATRONE_TRANSPARENT_CA_DIR=/ca
+    networks:
+      - meta-proxy
+
+networks:
+  meta-proxy:
+    name: meta-proxy
+    driver: bridge
 
 volumes:
-  meta-tronome-cache:
+  mt-ca:
+  mt-cache:

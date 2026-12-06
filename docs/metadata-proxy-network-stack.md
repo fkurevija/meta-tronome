@@ -22,9 +22,12 @@ meta-tronome is a standalone caching + rate-limiting reverse/forward proxy for m
 
 ## 2. Current state (verified on media-of-moria)
 
-- **meta-tronome**: container on `media-servers_media` (10.50.0.0/24), listens 8090, published only on host `127.0.0.1:8090`; reachable container-to-container as `meta-tronome:8090`.
-- **Blissful** (container): `meta_tronome_url: http://meta-tronome:8090`, appends `/proxy/<service>/...`; uses `SharedRateLimiter` on the direct path and skips it when proxied.
-- **UMM** (host script, not a container): `META_TRONOME_URL=http://127.0.0.1:8090`, same `/proxy/<service>/` convention; `NoOpWhenProxied(SharedRateLimiter())`.
+- **meta-tronome (primary + standby)**: two instances — `meta-tronome-primary` (172.28.0.10) and `meta-tronome-backup` (172.28.0.11) — on a dedicated `meta-proxy` network (172.28.0.0/24), each running the transparent listener (443) + the reverse (8090), sharing ONE CA (`mt-ca`) + ONE cache/limiter (`mt-cache`) → single choke point. Published on the host as `127.0.0.1:8090` (primary) / `127.0.0.1:8091` (standby) for the reverse path. Restart policy `unless-stopped`.
+- **meta-resolver** (172.28.0.2:53, on `meta-proxy` + `media`): health-aware DNS that hijacks the 6 metadata hosts (musicbrainz, discogs, acoustid, itunes, lrclib, shazam) → primary → standby → **real upstream only when both are down**; forwards everything else (lidarr, external). This is the docker-only transparent redirect (no host DNS hijack).
+- **Blissful** (container): in transparent mode via the resolver (`meta_tronome_enabled:false`, real hostnames) with `REQUESTS_CA_BUNDLE` pointing at a **combined CA bundle** (system CAs + the meta-tronome CA) so non-metadata calls (Lidarr/Spotify) keep working; on `media-servers_media` + `meta-proxy`.
+- **UMM** (host script, not a container): `META_TRONOME_URLS=http://127.0.0.1:8090,http://127.0.0.1:8091` (primary first); probes `/health`, uses the first reachable, falls back to **direct** only when all are down; same `/proxy/<service>/` convention; `NoOpWhenProxied(SharedRateLimiter())`.
+- **Failover semantics**: when both instances are down, clients fall back to **direct/real upstream** — never to a third proxy.
+- Practical per-mode how-to (reverse / transparent / forward / HA / direct): [docs/modes.md](modes.md).
 - **~40 other containers** on the same network (sonarr, radarr, lidarr, navidrome, kometa, bazarr, audiobookshelf, mixarr, …) — none reference meta-tronome; they call upstreams directly.
 - **Egress**: `gluetun` (WireGuard/ProtonVPN) carries some traffic; meta-tronome itself egresses direct from the host (not behind gluetun). No container sets `HTTP(S)_PROXY`/`ALL_PROXY`. Some services use `extra_hosts` for host overrides. All metadata services are **HTTPS**.
 - **Deployed**: rejection logging (reason/status/Retry-After/body preview per rejection) + `/admin/stats` `rejections` map (commit 6283dfd) — used for diagnostics.

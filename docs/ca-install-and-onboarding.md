@@ -1,8 +1,7 @@
 # Installing the meta-tronome CA — transparent-HTTPS onboarding
 
 How to trust the meta-tronome CA so clients accept the TLS certificates the
-proxy presents in **transparent HTTPS (MITM)** mode. This is the onboarding
-path for adopting the dedicated network stack (design §5).
+proxy presents in **transparent HTTPS (MITM)** mode. This is the onboarding path for adopting the dedicated network stack (design §5). For the mode setup (reverse / transparent / forward / HA) and the docker-only network stack (resolver + shared CA + combined bundle), see [docs/modes.md](modes.md).
 
 > **When this applies:** only transparent-HTTPS (CA/MITM) mode
 > (`METATRONE_TRANSPARENT=1`). The default **reverse** mode is CA-free — the
@@ -17,8 +16,9 @@ path for adopting the dedicated network stack (design §5).
 - Clients must **trust `ca.crt`** or they will reject the intercepted cert.
 - **`ca.key` is a trust anchor** — anyone holding it can impersonate the routed
   hosts while transparent mode is on. Protect it like a private key.
-- Persist the CA dir as a volume so the CA/cert survives restarts (the CA is
-  generated once; leaf certs are rebuilt per start).
+- Persist the CA dir as a volume so the CA/cert survives restarts (the CA is generated once; leaf certs are rebuilt per start).
+- **Shared across a pair:** in a primary + standby deployment the CA lives in one persisted dir/volume and both instances load it, so leaf certs validate against a single trusted CA.
+- **Combined bundle:** for clients that also make non-metadata calls (Lidarr, Spotify, GitHub), point them at a bundle containing the meta-tronome CA **plus your existing roots** so those keep working un-intercepted (see [docs/modes.md](modes.md)).
 
 ## Quick guide: I want to… → do this
 
