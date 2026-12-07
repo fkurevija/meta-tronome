@@ -7,9 +7,11 @@ import socket
 import ssl
 import threading
 
+import pytest
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 
-from app.transparent_ca import TransparentCA
+from app.transparent_ca import _KEY_HEADER, TransparentCA
 
 
 def _dns_sans(cert) -> set[str]:
@@ -109,3 +111,42 @@ def test_ssl_context_serves_verifiable_multi_san_cert(tmp_path):
 
     t.join(5)
     assert "error" not in result, result.get("error")
+
+
+def test_ca_key_encrypted_with_passphrase(tmp_path):
+    TransparentCA(tmp_path / "ca", passphrase="s3cret")
+    raw = (tmp_path / "ca" / "ca.key").read_bytes()
+    assert raw.startswith(_KEY_HEADER)
+    # The key material is not readable without the passphrase.
+    with pytest.raises((ValueError, TypeError)):
+        serialization.load_pem_private_key(raw[len(_KEY_HEADER) :], password=None)
+    # Reloading with the passphrase works and can still issue leaves.
+    ca2 = TransparentCA(tmp_path / "ca", passphrase="s3cret")
+    cert_pem, key_pem = ca2.leaf_for(["a.test"])
+    assert cert_pem and key_pem
+
+
+def test_ca_key_wrong_passphrase_raises(tmp_path):
+    TransparentCA(tmp_path / "ca", passphrase="right")
+    with pytest.raises((ValueError, TypeError)):
+        TransparentCA(tmp_path / "ca", passphrase="wrong")
+
+
+def test_ca_migrates_plaintext_to_encrypted(tmp_path):
+    ca_dir = tmp_path / "ca"
+    TransparentCA(ca_dir)  # plaintext, no passphrase
+    assert not (ca_dir / "ca.key").read_bytes().startswith(_KEY_HEADER)
+    TransparentCA(ca_dir, passphrase="s3cret")  # migrate on load
+    assert (ca_dir / "ca.key").read_bytes().startswith(_KEY_HEADER)
+    # It still loads and issues leaves with the passphrase.
+    ca = TransparentCA(ca_dir, passphrase="s3cret")
+    assert ca.ca_pem
+    cert_pem, _ = ca.leaf_for(["b.test"])
+    assert cert_pem
+
+
+def test_ca_without_passphrase_stays_plaintext(tmp_path):
+    ca = TransparentCA(tmp_path / "ca")
+    assert not (tmp_path / "ca" / "ca.key").read_bytes().startswith(_KEY_HEADER)
+    TransparentCA(tmp_path / "ca")  # reloads without a passphrase
+    assert ca.ca_pem

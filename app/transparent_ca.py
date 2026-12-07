@@ -8,7 +8,9 @@ no per-SNI dynamic certificate selection is required.
 
 Security: the CA private key is a trust anchor once MITM is enabled. It is
 written with owner-only permissions; protect the CA directory (rotate/revoke
-by regenerating). For production, consider encrypting the CA key at rest.
+by regenerating). When METATRONE_CA_KEY_PASSPHRASE is set, the key is encrypted
+at rest (and any existing plaintext key is re-encrypted on first start);
+otherwise it stays unencrypted for backward compatibility.
 """
 
 from __future__ import annotations
@@ -30,12 +32,18 @@ logger = logging.getLogger(__name__)
 _ROOT_VALIDITY = dt.timedelta(days=3650)
 _LEAF_VALIDITY = dt.timedelta(days=365)
 
+# Magic prefix marking a CA private key encrypted at rest (the payload is a
+# PKCS#8 PEM block wrapped with BestAvailableEncryption(passphrase)). Keys
+# written without this prefix are the legacy unencrypted format.
+_KEY_HEADER = b"MTRONE-CA1\n"
+
 
 class TransparentCA:
     """Local root CA that issues a multi-SAN leaf certificate for intercepted hosts."""
 
-    def __init__(self, directory: str | Path) -> None:
+    def __init__(self, directory: str | Path, passphrase: str | None = None) -> None:
         self._dir = Path(directory)
+        self._passphrase: bytes | None = passphrase.encode() if passphrase else None
         self._dir.mkdir(parents=True, exist_ok=True)
         try:
             self._dir.chmod(0o700)
@@ -49,12 +57,44 @@ class TransparentCA:
         self._leaf_cache: dict[tuple[str, ...], tuple[bytes, bytes]] = {}
         self._load_or_create_root()
 
+    def _encrypt_key(self, key: rsa.RSAPrivateKey) -> bytes:
+        assert self._passphrase is not None
+        return _KEY_HEADER + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(self._passphrase),
+        )
+
+    def _load_private_key(self) -> rsa.RSAPrivateKey:
+        raw = self._key_path.read_bytes()
+        if raw.startswith(_KEY_HEADER):
+            if self._passphrase is None:
+                raise RuntimeError(
+                    "The transparent CA key is encrypted at rest but no passphrase "
+                    "(METATRONE_CA_KEY_PASSPHRASE) is configured; refusing to start."
+                )
+            key = serialization.load_pem_private_key(
+                raw[len(_KEY_HEADER) :], password=self._passphrase
+            )
+        else:
+            key = serialization.load_pem_private_key(raw, password=None)
+        assert isinstance(key, rsa.RSAPrivateKey)
+        return key
+
     def _load_or_create_root(self) -> None:
         if self._cert_path.exists() and self._key_path.exists():
             self._root_cert = x509.load_pem_x509_certificate(self._cert_path.read_bytes())
-            self._root_key = serialization.load_pem_private_key(  # type: ignore[assignment]
-                self._key_path.read_bytes(), password=None
-            )
+            self._root_key = self._load_private_key()
+            assert self._root_key is not None
+            if self._passphrase is not None and not self._key_path.read_bytes().startswith(
+                _KEY_HEADER
+            ):
+                # Migrate a legacy unencrypted key to the encrypted-at-rest format.
+                self._key_path.write_bytes(self._encrypt_key(self._root_key))
+                self._key_path.chmod(0o600)
+                logger.warning(
+                    "Re-encrypted the transparent CA key at rest using the configured passphrase."
+                )
             return
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "meta-tronome transparent CA")])
@@ -90,13 +130,16 @@ class TransparentCA:
         self._root_key = key
         self._root_cert = cert
         self._cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-        self._key_path.write_bytes(
-            key.private_bytes(
-                serialization.Encoding.PEM,
-                serialization.PrivateFormat.PKCS8,
-                serialization.NoEncryption(),
+        if self._passphrase is not None:
+            self._key_path.write_bytes(self._encrypt_key(key))
+        else:
+            self._key_path.write_bytes(
+                key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
             )
-        )
         try:
             self._key_path.chmod(0o600)
         except OSError:
