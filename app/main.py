@@ -26,7 +26,11 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    cache = Cache(settings.cache_path, max_entries=settings.cache_max_entries)
+    cache = Cache(
+        settings.cache_path,
+        max_entries=settings.cache_max_entries,
+        max_bytes=settings.cache_max_bytes,
+    )
     await cache.connect()
     limiter = RateLimiter(cache)
     upstream = UpstreamClient()

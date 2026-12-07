@@ -115,7 +115,8 @@ All configuration via environment variables (copy from `.env.example`):
 | `META_TRONOME_PORT` | `8090` | Bind port |
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
 | `META_TRONOME_API_KEY` | (empty) | When set, `/proxy/*` and `/admin/stats` require `Authorization: Bearer <key>` or `X-API-Key: <key>`; leave empty only on loopback/trusted networks |
-| `META_TRONOME_CACHE_MAX_ENTRIES` | `100000` | Max cached entries (oldest evicted when exceeded); `0` = no cap |
+| `META_TRONOME_CACHE_MAX_ENTRIES` | 100000 | Max cached rows (oldest evicted when exceeded). 0 = use default; negative = no cap (unbounded) |
+| `META_TRONOME_CACHE_MAX_BYTES` | 1073741824 (1 GiB) | Hard cap on total cached response bytes (predictable disk ceiling); oldest evicted when exceeded. 0 = use default; negative = no cap (unbounded) |
 | `METATRONE_CA_KEY_PASSPHRASE` | (empty) | When set, encrypt the transparent CA key at rest (and re-encrypt an existing plaintext key on first start) |
 | `META_TRONOME_URLS` | (empty) | HA: comma-separated endpoints, primary first; the app probes `/health` and falls back to direct when all are down |
 | `METATRONE_TRANSPARENT` | `false` | Enable the transparent HTTPS (MITM) listener |
@@ -126,6 +127,9 @@ All configuration via environment variables (copy from `.env.example`):
 | `RATE_LIMIT_<SERVICE>` | service-specific | Min seconds between requests per service |
 
 Example service rate limits: `RATE_LIMIT_MUSICBRAINZ=1.1`, `RATE_LIMIT_DISCOGS=1.0`, `RATE_LIMIT_ACOUSTID=0.4`, `RATE_LIMIT_ITUNES=1.0`, `RATE_LIMIT_LRCLIB=1.0`.
+
+### Caching
+The cache is a single SQLite DB (`META_TRONOME_CACHE_PATH`, WAL mode) shared by all instances. Two caps evict the oldest entries (by insertion time) when exceeded: a row cap (`META_TRONOME_CACHE_MAX_ENTRIES`, default 100000) and a byte cap (`META_TRONOME_CACHE_MAX_BYTES`, default 1 GiB). The byte cap is the hard disk ceiling; for typical response sizes the row cap binds first (~500 MB), so set the row cap to `-1` (unbounded) if you want the byte cap to be the active limit up to 1 GiB. On-disk usage runs somewhat above the cached-byte total due to SQLite overhead (WAL, indexes, page size). `0` means "use the default"; a negative value means unbounded (no disk bound — not recommended). `GET /admin/stats` reports current size, utilization and eviction counts.
 
 ## Observability
 
@@ -139,7 +143,7 @@ Rejections are logged with their upstream reason and counted per reason.
 ## Security
 
 - Binds to localhost by default; set `META_TRONOME_API_KEY` and deploy clients that send it to require authentication on `/proxy/*` and `/admin/stats` (`/health` stays open)
-- `META_TRONOME_CACHE_MAX_ENTRIES` bounds the cache (default 100000; oldest evicted when exceeded)
+- The cache is bounded by `META_TRONOME_CACHE_MAX_ENTRIES` (rows) and `META_TRONOME_CACHE_MAX_BYTES` (bytes, the disk ceiling); oldest evicted when exceeded. `0` = default, negative = unbounded (see Caching)
 - No secrets stored in the proxy — it forwards requests using your credentials
 - Cache contains only public metadata; treat the DB as private (contains query patterns)
 - If transparent HTTPS (MITM) is enabled, the generated CA is a **trust anchor** — protect the CA directory (it can intercept the routed hostnames while the mode is on)
