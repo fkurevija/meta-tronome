@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
 
 
 def _env_float(key: str, default: float) -> float:
@@ -24,6 +27,28 @@ def _env_int(key: str, default: int) -> int:
         except ValueError:
             return default
     return default
+
+
+def _env_cache_limit(key: str, default: int | None) -> tuple[int | None, bool]:
+    """Read a cache cap as ``(limit_or_None, is_unbounded)``.
+
+    Unset or ``0`` falls back to ``default``. Note that ``0`` means "use the
+    default", NOT "unbounded" — that keeps a stray ``0`` from silently turning
+    the cache into an unbounded disk consumer. A negative value explicitly
+    disables the cap (returns ``None``); callers should treat that as opt-in.
+    """
+    raw = os.environ.get(key)
+    if raw is None or not raw.strip():
+        return default, False
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default, False
+    if value == 0:
+        return default, False
+    if value < 0:
+        return None, True
+    return value, False
 
 
 def _env_bool(key: str, default: bool) -> bool:
@@ -74,7 +99,8 @@ class Settings:
     transparent_extra_hosts: dict[str, str] = field(default_factory=dict)
     services: dict[str, ServiceConfig] = field(default_factory=dict)
     api_key: str | None = None
-    cache_max_entries: int = 100_000
+    cache_max_entries: int | None = 100_000
+    cache_max_bytes: int | None = 1 << 30  # 1 GiB byte cap
     ca_key_passphrase: str | None = None
 
     def __post_init__(self) -> None:
@@ -91,7 +117,19 @@ class Settings:
             os.environ.get("METATRONE_TRANSPARENT_HOSTS", "")
         )
         self.api_key = os.environ.get("META_TRONOME_API_KEY", self.api_key)
-        self.cache_max_entries = _env_int("META_TRONOME_CACHE_MAX_ENTRIES", self.cache_max_entries)
+        self.cache_max_entries, entries_unbounded = _env_cache_limit(
+            "META_TRONOME_CACHE_MAX_ENTRIES", self.cache_max_entries
+        )
+        self.cache_max_bytes, bytes_unbounded = _env_cache_limit(
+            "META_TRONOME_CACHE_MAX_BYTES", self.cache_max_bytes
+        )
+        if entries_unbounded or bytes_unbounded:
+            logger.warning(
+                "A cache cap is unbounded (negative value): "
+                "max_entries=%s max_bytes=%s. The cache is not disk-bounded.",
+                self.cache_max_entries,
+                self.cache_max_bytes,
+            )
         self.ca_key_passphrase = os.environ.get(
             "METATRONE_CA_KEY_PASSPHRASE", self.ca_key_passphrase
         )
