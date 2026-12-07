@@ -150,11 +150,23 @@ class Settings:
                 f"CACHE_TTL_{service.upper()}",
                 defaults_for_service["default_ttl_days"],
             )
+            # Optional per-service upstream auth: <SERVICE>_AUTH_TOKEN enables it;
+            # <SERVICE>_AUTH_HEADER overrides the header name (default Authorization).
+            # Only header-based auth is wired; query-param auth (e.g. Acoustid api_key) is a follow-up.
+            auth_token_var = f"{service.upper()}_AUTH_TOKEN"
+            if os.environ.get(auth_token_var):
+                auth_header = os.environ.get(f"{service.upper()}_AUTH_HEADER", "Authorization")
+                auth_env_var = auth_token_var
+            else:
+                auth_header = None
+                auth_env_var = None
             services[service] = ServiceConfig(
                 name=service,
                 base_url=base_url,
                 default_rate_limit=rate_limit,
                 default_ttl_days=ttl_days,
+                auth_header=auth_header,
+                auth_env_var=auth_env_var,
             )
 
         return cls(services=services)

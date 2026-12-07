@@ -1,4 +1,6 @@
-FROM python:3.12-slim
+# Pinned by digest for reproducible builds. Re-pin periodically (or move to a
+# specific version tag) to pick up base-image security updates.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 WORKDIR /app
 
@@ -15,6 +17,9 @@ RUN mkdir -p /data
 # Run as non-root user
 RUN useradd -m appuser && chown -R appuser /app /data
 USER appuser
+
+# Don't write __pycache__ into the (optionally) read-only rootfs.
+ENV PYTHONDONTWRITEBYTECODE=1
 
 EXPOSE 8090
 
