@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -47,8 +48,13 @@ def make_query_key(
     params: dict[str, str | None] | None = None,
     json_body: dict[str, Any] | None = None,
     data: dict[str, Any] | None = None,
+    base_url: str | None = None,
 ) -> str:
-    """Build a deterministic cache key from the request parameters."""
+    """Build a deterministic cache key from the request parameters.
+
+    ``base_url`` scopes the key to a specific upstream origin so that changing a
+    service's base URL cannot serve stale entries cached against the old endpoint.
+    """
     normalized_params = {
         k: str(v).lower().strip() if isinstance(v, str) else v
         for k, v in sorted((params or {}).items())
@@ -63,12 +69,14 @@ def make_query_key(
         if (json_body or data) is not None
         else {}
     )
-    payload = {
+    payload: dict[str, Any] = {
         "method": method.upper(),
         "path": path.rstrip("/"),
         "params": normalized_params,
         "body": normalized_body,
     }
+    if base_url:
+        payload["base_url"] = base_url
     raw = repr(payload)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -80,6 +88,23 @@ def _preview(value: Any, limit: int = 300) -> str:
     text = value if isinstance(value, str) else repr(value)
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+_SENSITIVE_ASSIGN = re.compile(
+    r"(?i)\b(token|api_?key|apikey|access_?token|refresh_?token|id_?token|"
+    r"password|passwd|secret|client_?secret|session_?id|signature|sig)\b"
+    r"[\"']?\s*([=:]\s*)(?:'[^']*'|\"[^\"]*\"|[^\s,}&]+)"
+)
+# long opaque tokens / base64ish blobs that are likely secrets
+_LONG_TOKEN = re.compile(r"[A-Za-z0-9_/\-=+]{24,}")
+
+
+def _redact(text: str) -> str:
+    """Mask credential-like values and long opaque tokens before logging."""
+    if not text:
+        return text
+    text = _SENSITIVE_ASSIGN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
+    return _LONG_TOKEN.sub("<redacted>", text)
 
 
 def _response_body_preview(response: httpx.Response, limit: int = 300) -> str:
@@ -114,6 +139,6 @@ def _log_rejection(
         reason,
         status_code,
         retry_after,
-        upstream_body,
-        _preview(exc) if exc is not None else None,
+        _redact(upstream_body) if upstream_body else None,
+        _redact(_preview(exc)) if exc is not None else None,
     )

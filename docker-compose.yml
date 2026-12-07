@@ -25,6 +25,13 @@ services:
       # - METATRONE_TRANSPARENT_CA_DIR=/ca
     networks:
       - meta-proxy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    read_only: true
 
   meta-tronome-standby:
     image: fkurevija/meta-tronome:latest
@@ -45,6 +52,13 @@ services:
       # - METATRONE_TRANSPARENT_CA_DIR=/ca
     networks:
       - meta-proxy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    read_only: true
 
 networks:
   meta-proxy:
