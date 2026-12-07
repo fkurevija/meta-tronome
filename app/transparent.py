@@ -94,7 +94,7 @@ class TransparentProxy:
         self.stats = stats
         self.upstream = upstream
         self.host_map = host_map if host_map is not None else build_transparent_host_map(settings)
-        self._ca = TransparentCA(settings.transparent_ca_dir)
+        self._ca = TransparentCA(settings.transparent_ca_dir, passphrase=settings.ca_key_passphrase)
         self._ssl_context: ssl.SSLContext | None = None
         self._server: asyncio.Server | None = None
         self._bound_port: int = 0

@@ -72,6 +72,9 @@ class Settings:
     transparent_ca_dir: str = "/data/transparent-ca"
     transparent_extra_hosts: dict[str, str] = field(default_factory=dict)
     services: dict[str, ServiceConfig] = field(default_factory=dict)
+    api_key: str | None = None
+    cache_max_entries: int = 100_000
+    ca_key_passphrase: str | None = None
 
     def __post_init__(self) -> None:
         self.host = os.environ.get("META_TRONOME_HOST", self.host)
@@ -80,9 +83,16 @@ class Settings:
         self.transparent_enabled = _env_bool("METATRONE_TRANSPARENT", self.transparent_enabled)
         self.transparent_host = os.environ.get("METATRONE_TRANSPARENT_HOST", self.transparent_host)
         self.transparent_port = _env_int("METATRONE_TRANSPARENT_PORT", self.transparent_port)
-        self.transparent_ca_dir = os.environ.get("METATRONE_TRANSPARENT_CA_DIR", self.transparent_ca_dir)
+        self.transparent_ca_dir = os.environ.get(
+            "METATRONE_TRANSPARENT_CA_DIR", self.transparent_ca_dir
+        )
         self.transparent_extra_hosts = _env_extra_hosts(
             os.environ.get("METATRONE_TRANSPARENT_HOSTS", "")
+        )
+        self.api_key = os.environ.get("META_TRONOME_API_KEY", self.api_key)
+        self.cache_max_entries = _env_int("META_TRONOME_CACHE_MAX_ENTRIES", self.cache_max_entries)
+        self.ca_key_passphrase = os.environ.get(
+            "METATRONE_CA_KEY_PASSPHRASE", self.ca_key_passphrase
         )
 
     @classmethod
@@ -125,10 +135,13 @@ class Settings:
         }
 
         for service, defaults_for_service in defaults.items():
-            base_url = os.environ.get(
-                f"{service.upper()}_BASE_URL",
-                defaults_for_service["base_url"],
-            ) or defaults_for_service["base_url"]
+            base_url = (
+                os.environ.get(
+                    f"{service.upper()}_BASE_URL",
+                    defaults_for_service["base_url"],
+                )
+                or defaults_for_service["base_url"]
+            )
             rate_limit = _env_float(
                 f"RATE_LIMIT_{service.upper()}",
                 defaults_for_service["default_rate_limit"],

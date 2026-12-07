@@ -114,6 +114,9 @@ All configuration via environment variables (copy from `.env.example`):
 | `META_TRONOME_HOST` | `127.0.0.1` | Bind address |
 | `META_TRONOME_PORT` | `8090` | Bind port |
 | `META_TRONOME_CACHE_PATH` | `/data/cache.db` | SQLite cache path |
+| `META_TRONOME_API_KEY` | (empty) | When set, `/proxy/*` and `/admin/stats` require `Authorization: Bearer <key>` or `X-API-Key: <key>`; leave empty only on loopback/trusted networks |
+| `META_TRONOME_CACHE_MAX_ENTRIES` | `100000` | Max cached entries (oldest evicted when exceeded); `0` = no cap |
+| `METATRONE_CA_KEY_PASSPHRASE` | (empty) | When set, encrypt the transparent CA key at rest (and re-encrypt an existing plaintext key on first start) |
 | `META_TRONOME_URLS` | (empty) | HA: comma-separated endpoints, primary first; the app probes `/health` and falls back to direct when all are down |
 | `METATRONE_TRANSPARENT` | `false` | Enable the transparent HTTPS (MITM) listener |
 | `METATRONE_TRANSPARENT_HOST` | `0.0.0.0` | Transparent listener bind address |
@@ -135,7 +138,8 @@ Rejections are logged with their upstream reason and counted per reason.
 
 ## Security
 
-- Binds to localhost by default; do not expose to a network without authentication
+- Binds to localhost by default; set `META_TRONOME_API_KEY` and deploy clients that send it to require authentication on `/proxy/*` and `/admin/stats` (`/health` stays open)
+- `META_TRONOME_CACHE_MAX_ENTRIES` bounds the cache (default 100000; oldest evicted when exceeded)
 - No secrets stored in the proxy — it forwards requests using your credentials
 - Cache contains only public metadata; treat the DB as private (contains query patterns)
 - If transparent HTTPS (MITM) is enabled, the generated CA is a **trust anchor** — protect the CA directory (it can intercept the routed hostnames while the mode is on)

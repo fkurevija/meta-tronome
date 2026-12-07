@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    cache = Cache(settings.cache_path)
+    cache = Cache(settings.cache_path, max_entries=settings.cache_max_entries)
     await cache.connect()
     limiter = RateLimiter(cache)
     upstream = UpstreamClient()
@@ -51,6 +52,12 @@ async def lifespan(app: FastAPI):
                 logger.exception("Cache prune failed")
 
     prune_task = asyncio.create_task(prune_loop())
+    if not settings.api_key:
+        logger.warning(
+            "META_TRONOME_API_KEY is not set; /proxy and /admin/stats are "
+            "unauthenticated. Set it and deploy clients that send the key to "
+            "require authentication."
+        )
     try:
         yield
     finally:
@@ -68,6 +75,20 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def _api_key_middleware(request: Request, call_next):
+    """Require the API key on /proxy and /admin when one is configured."""
+    path = request.url.path
+    if settings.api_key and (path == "/proxy" or path.startswith(("/proxy/", "/admin/"))):
+        provided = request.headers.get("x-api-key") or ""
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            provided = auth[7:]
+        if not provided or not secrets.compare_digest(provided, settings.api_key):
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    return await call_next(request)
 
 
 def _get_cache(request: Request) -> Cache:
@@ -92,7 +113,7 @@ def _service_path(service: str, path: str) -> str:
     if path == prefix:
         return ""
     if path.startswith(prefix + "/"):
-        return path[len(prefix) + 1:]
+        return path[len(prefix) + 1 :]
     return path
 
 
@@ -275,9 +296,7 @@ async def _handle_request(
             method,
             path,
             reason=f"upstream_{upstream_response.status_code}",
-            level=logging.ERROR
-            if upstream_response.status_code >= 500
-            else logging.WARNING,
+            level=logging.ERROR if upstream_response.status_code >= 500 else logging.WARNING,
             status_code=upstream_response.status_code,
             upstream_body=_response_body_preview(upstream_response),
         )

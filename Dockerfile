@@ -2,9 +2,9 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install dependencies
-COPY pyproject.toml ./
-RUN pip install --no-cache-dir --break-system-packages fastapi uvicorn httpx aiosqlite python-dotenv cryptography
+# Install dependencies from the pinned lockfile export (exact versions)
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
 
 # Copy application code
 COPY app/ ./app/

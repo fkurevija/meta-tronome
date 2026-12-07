@@ -12,8 +12,10 @@ import aiosqlite
 class Cache:
     """SQLite-backed cache for metadata responses."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, max_entries: int | None = None) -> None:
         self.path = path
+        # Cap on cached entries; None/<=0 disables the cap.
+        self.max_entries: int | None = max_entries if max_entries and max_entries > 0 else None
         self._conn: aiosqlite.Connection | None = None
 
     async def connect(self) -> None:
@@ -89,6 +91,24 @@ class Cache:
             (service, query_key, json.dumps(response), now, expires_at),
         )
         await conn.commit()
+        await self._enforce_max()
+
+    async def _enforce_max(self) -> None:
+        """Evict oldest entries once the cache exceeds the configured cap."""
+        if self.max_entries is None:
+            return
+        conn = self._require()
+        cursor = await conn.execute("SELECT COUNT(*) AS c FROM lookup")
+        total = (await cursor.fetchone())["c"]
+        await cursor.close()
+        if total > self.max_entries:
+            await conn.execute(
+                "DELETE FROM lookup WHERE (service, query_key) NOT IN ("
+                "SELECT service, query_key FROM lookup "
+                "ORDER BY created_at DESC, expires_at DESC LIMIT ?)",
+                (self.max_entries,),
+            )
+            await conn.commit()
 
     async def prune(self) -> int:
         """Remove expired entries. Returns the number of rows deleted."""
@@ -105,9 +125,7 @@ class Cache:
         """Return cache statistics: total entries and expired entries."""
         conn = self._require()
         now = int(time.time())
-        cursor = await conn.execute(
-            "SELECT COUNT(*) AS total FROM lookup"
-        )
+        cursor = await conn.execute("SELECT COUNT(*) AS total FROM lookup")
         total = (await cursor.fetchone())["total"]
         await cursor.close()
         cursor = await conn.execute(
