@@ -57,6 +57,7 @@ class ServiceConfig:
     timeout: float = 15.0
     auth_header: str | None = None
     auth_env_var: str | None = None
+    auth_query_param: str | None = None
 
 
 @dataclass
@@ -150,16 +151,21 @@ class Settings:
                 f"CACHE_TTL_{service.upper()}",
                 defaults_for_service["default_ttl_days"],
             )
-            # Optional per-service upstream auth: <SERVICE>_AUTH_TOKEN enables it;
-            # <SERVICE>_AUTH_HEADER overrides the header name (default Authorization).
-            # Only header-based auth is wired; query-param auth (e.g. Acoustid api_key) is a follow-up.
+            # Optional per-service upstream auth: <SERVICE>_AUTH_TOKEN enables it.
+            # Header mode: <SERVICE>_AUTH_HEADER overrides the header name
+            # (default Authorization). Query mode: <SERVICE>_AUTH_QUERY_PARAM names
+            # the query parameter (e.g. AcoustID api_key). Query mode wins if set.
             auth_token_var = f"{service.upper()}_AUTH_TOKEN"
+            auth_header: str | None = None
+            auth_query_param: str | None = None
+            auth_env_var: str | None = None
             if os.environ.get(auth_token_var):
-                auth_header = os.environ.get(f"{service.upper()}_AUTH_HEADER", "Authorization")
                 auth_env_var = auth_token_var
-            else:
-                auth_header = None
-                auth_env_var = None
+                query_param_var = f"{service.upper()}_AUTH_QUERY_PARAM"
+                if os.environ.get(query_param_var):
+                    auth_query_param = os.environ[query_param_var]
+                else:
+                    auth_header = os.environ.get(f"{service.upper()}_AUTH_HEADER", "Authorization")
             services[service] = ServiceConfig(
                 name=service,
                 base_url=base_url,
@@ -167,6 +173,7 @@ class Settings:
                 default_ttl_days=ttl_days,
                 auth_header=auth_header,
                 auth_env_var=auth_env_var,
+                auth_query_param=auth_query_param,
             )
 
         return cls(services=services)

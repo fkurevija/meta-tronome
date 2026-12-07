@@ -58,7 +58,9 @@ class UpstreamClient:
             )
         if config.auth_env_var:
             token = os.environ.get(config.auth_env_var)
-            if token and config.auth_header:
+            if token and config.auth_query_param:
+                params = {**(params or {}), config.auth_query_param: token}
+            elif token and config.auth_header:
                 request_headers[config.auth_header] = token
 
         return await self._client.request(
@@ -90,7 +92,9 @@ class UpstreamClient:
             )
         if service_config and service_config.auth_env_var:
             token = os.environ.get(service_config.auth_env_var)
-            if token and service_config.auth_header:
+            if token and service_config.auth_query_param:
+                params = {**(params or {}), service_config.auth_query_param: token}
+            elif token and service_config.auth_header:
                 request_headers[service_config.auth_header] = token
         return await self._client.request(
             method,

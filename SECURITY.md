@@ -55,10 +55,11 @@ meta-tronome is a forward proxy that caches third-party metadata API responses a
   localhost, any client can consume rate-limit budget and fill the cache. Bind to
   localhost (default) or an internal network, set the API key, and don't publish
   the port beyond loopback.
-- Upstream authentication is wired via `<SERVICE>_AUTH_TOKEN` /
-  `<SERVICE>_AUTH_HEADER` (header-based only; see
-  `docs/security-review.md`, item 8). AcoustID's query-param `api_key` is the one
-  service without a header path yet. Avoid embedding tokens in `*_BASE_URL`.
+- Upstream authentication is wired via `<SERVICE>_AUTH_TOKEN` with either a
+  header (`<SERVICE>_AUTH_HEADER`, default Authorization) or a query parameter
+  (`<SERVICE>_AUTH_QUERY_PARAM`, e.g. AcoustID's `api_key`); query mode takes
+  precedence. See `docs/security-review.md`, item 8. Avoid embedding tokens in
+  `*_BASE_URL`.
 - The MITM CA is a long-lived (10-year) root trust anchor; use a passphrase and
   rotate/regenerate if the CA directory is compromised.
 - Base image `python:3.12-slim` is pinned by digest in the `Dockerfile`
