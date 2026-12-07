@@ -49,6 +49,18 @@ _HOP_BY_HOP = {
     "accept-encoding",
 }
 
+# Only these client headers are forwarded to third-party upstreams in MITM mode.
+# Everything else — including Authorization, Cookie, and any token-like headers —
+# is stripped, mirroring the reverse proxy's minimal forward set. These metadata
+# APIs need no per-client headers beyond content negotiation and a User-Agent.
+_FORWARD_ALLOWLIST = {"accept", "accept-language", "user-agent"}
+
+
+def _filter_forward_headers(headers: dict[str, str]) -> dict[str, str]:
+    """Return only allowlisted headers (matched case-insensitively, lowercased)."""
+    return {k.lower(): v for k, v in headers.items() if k.lower() in _FORWARD_ALLOWLIST}
+
+
 _REASONS = {
     200: "OK",
     201: "Created",
@@ -204,7 +216,7 @@ class TransparentProxy:
         return body
 
     def _forward_headers(self, headers: dict[str, str]) -> dict[str, str]:
-        return {k: v for k, v in headers.items() if k not in _HOP_BY_HOP}
+        return _filter_forward_headers(headers)
 
     def _response(
         self,
@@ -263,13 +275,19 @@ class TransparentProxy:
                 json_body = None
 
         if json_body is not None:
-            query_key = make_query_key(method, path_only, params=params, json_body=json_body)
+            query_key = make_query_key(
+                method, path_only, params=params, json_body=json_body, base_url=origin
+            )
         elif body:
             query_key = make_query_key(
-                method, path_only, params=params, data={"_raw": hashlib.sha256(body).hexdigest()}
+                method,
+                path_only,
+                params=params,
+                data={"_raw": hashlib.sha256(body).hexdigest()},
+                base_url=origin,
             )
         else:
-            query_key = make_query_key(method, path_only, params=params)
+            query_key = make_query_key(method, path_only, params=params, base_url=origin)
 
         cached = await self.cache.get(service, query_key)
         if cached is not None:

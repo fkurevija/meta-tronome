@@ -22,14 +22,47 @@ meta-tronome is a forward proxy that caches third-party metadata API responses a
 
 ## Hardening pass (as applied)
 
-- SQLite cache in WAL mode for concurrent read/write safety
-- Atomic cache writes via temp file + rename
-- Per-service rate limiting with configurable intervals via environment variables
-- Upstream 429 handling: record backoff and return `Retry-After` to the caller
+- SQLite cache in WAL mode for concurrent read/write safety, with parameterized
+  queries (no SQL string interpolation); writes are atomic per-statement inside a
+  transaction
+- Bounded cache: oldest entries evicted once the table exceeds
+  `META_TRONOME_CACHE_MAX_ENTRIES` (default 100,000; 0 = no cap)
+- Cache keys are scoped to the upstream `base_url`, so a base-URL change cannot
+  serve stale entries; string values are normalized (lowercased/trimmed) on
+  purpose for these case-insensitive metadata APIs
+- Per-service rate limiting with configurable intervals via environment variables;
+  upstream 429 handling records backoff and returns `Retry-After` to the caller
+- Optional API-key authentication: when `META_TRONOME_API_KEY` is set, `/proxy/*`
+  and `/admin/stats` require `X-API-Key` or `Authorization: Bearer` (constant-time
+  compare); `/health` stays open. Without the key set, the proxy is unauthenticated
+  (loopback by default)
+- Pinned dependencies (exact versions in `pyproject.toml`, `requirements.txt`,
+  `uv.lock`); the Docker image installs from the lockfile
+- Transparent CA key encrypted at rest with `METATRONE_CA_KEY_PASSPHRASE` (legacy
+  plaintext keys are re-encrypted on first start; startup refuses if an encrypted
+  key has no passphrase). The CA is still a trust anchor — protect
+  `/data/transparent-ca`
+- MITM mode forwards only an allowlist of headers (Accept, Accept-Language,
+  User-Agent); all other client headers (Authorization, Cookie, etc.) are stripped
+- Logs redact credential-style values and long opaque tokens before writing
+- Dockerfile runs as non-root (`appuser`) with a `/health` HEALTHCHECK; compose
+  drops all Linux capabilities, sets `no-new-privileges`, and mounts a tmpfs `/tmp`
 - No secrets in source; all configuration via environment variables
 
-## Residual risk
+## Residual risk / follow-ups
 
-- If the proxy is exposed to a network without authentication, any client can consume rate-limit budget. Bind to localhost or an internal network by default.
-- Cached responses may become stale. TTLs mitigate this; long TTLs mean updates to upstream metadata may not propagate.
-- AcoustID lookup caching is based on fingerprints (immutable), so it is effectively permanent; be aware of database growth over time.
+- If the proxy is exposed without `META_TRONOME_API_KEY` set and published beyond
+  localhost, any client can consume rate-limit budget and fill the cache. Bind to
+  localhost (default) or an internal network, set the API key, and don't publish
+  the port beyond loopback.
+- Upstream authentication is not wired: `ServiceConfig.auth_header/auth_env_var`
+  exist but are not populated from env, so no upstream token is attached (see
+  `docs/security-review.md`, item 8). Avoid embedding tokens in `*_BASE_URL`.
+- The MITM CA is a long-lived (10-year) root trust anchor; use a passphrase and
+  rotate/regenerate if the CA directory is compromised.
+- Base image is `python:3.12-slim` (floating patch tag) — pin by digest for full
+  reproducibility; dependency *versions* are pinned.
+- AcoustID fingerprint caching is effectively permanent (immutable fingerprints);
+  expect slow database growth. Cached responses can go stale within their TTL.
+
+See `docs/security-review.md` for the full findings, severity, method, and remaining follow-ups.

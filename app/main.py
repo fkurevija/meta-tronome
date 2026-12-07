@@ -160,7 +160,13 @@ async def _handle_request(
     upstream = _get_upstream(request)
     stats = _get_stats(request)
 
-    query_key = make_query_key(method, path, params=params, json_body=json_body)
+    query_key = make_query_key(
+        method,
+        path,
+        params=params,
+        json_body=json_body,
+        base_url=settings.services[service].base_url,
+    )
 
     # Cache lookup
     cached = await cache.get(service, query_key)
