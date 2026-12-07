@@ -32,3 +32,9 @@ timeout_method = "thread"
 
 [tool.ruff]
 line-length = 100
+
+# Only the app is a package; resolver/ is a standalone DNS script (mounted into the
+# container, not installed). Pinning packages disables setuptools flat-layout
+# auto-discovery, which otherwise treats resolver/ as a second top-level package.
+[tool.setuptools]
+packages = ["app"]
