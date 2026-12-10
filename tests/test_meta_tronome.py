@@ -57,10 +57,25 @@ class TestQueryKey:
         key2 = make_query_key("POST", "/p")
         assert key1 != key2
 
-    def test_case_insensitive_params(self):
+    def test_case_sensitive_params_differ(self):
         key1 = make_query_key("GET", "/p", params={"a": "ABC"})
         key2 = make_query_key("GET", "/p", params={"a": "abc"})
-        assert key1 == key2
+        assert key1 != key2
+
+    def test_whitespace_sensitive_params_differ(self):
+        key1 = make_query_key("GET", "/p", params={"a": " a"})
+        key2 = make_query_key("GET", "/p", params={"a": "a"})
+        assert key1 != key2
+
+    def test_trailing_slash_matters(self):
+        key1 = make_query_key("GET", "/p/")
+        key2 = make_query_key("GET", "/p")
+        assert key1 != key2
+
+    def test_case_sensitive_body_differs(self):
+        key1 = make_query_key("POST", "/p", json_body={"q": "ABC"})
+        key2 = make_query_key("POST", "/p", json_body={"q": "abc"})
+        assert key1 != key2
 
     def test_sha256_length(self):
         key = make_query_key("GET", "/p")
@@ -237,12 +252,12 @@ class TestRateLimiterCrossProcess:
         # The second acquisition must be at least the interval after the first
         assert abs(t2 - t1) >= 0.35, (
             f"Cross-process rate limit not enforced: "
-            f"t1={t1:.3f} t2={t2:.3f} gap={abs(t2-t1):.3f}s"
+            f"t1={t1:.3f} t2={t2:.3f} gap={abs(t2 - t1):.3f}s"
         )
         # Upper bound guards against a trivially-passing run where the two
         # workers did not overlap (second started after the first finished).
         assert abs(t2 - t1) <= 5.0, (
-            f"Workers did not overlap (gap {abs(t2-t1):.3f}s too large); "
+            f"Workers did not overlap (gap {abs(t2 - t1):.3f}s too large); "
             f"test did not exercise coordination: t1={t1:.3f} t2={t2:.3f}"
         )
 
@@ -323,9 +338,7 @@ class TestProxyEndpoints:
             return httpx.Response(503, text="upstream boom")
 
         async def fake_connerror(**kwargs):
-            raise httpx.ConnectError(
-                "boom", request=httpx.Request("GET", "https://example.com")
-            )
+            raise httpx.ConnectError("boom", request=httpx.Request("GET", "https://example.com"))
 
         async def no_sleep(_delay):
             pass
@@ -367,6 +380,24 @@ class TestProxyEndpoints:
         )
         assert response.status_code == 200
         assert response.json()["posted"] is True
+
+    def test_post_rejects_non_object_json(self, client):
+        response = client.post(
+            "/proxy/discogs/database/search",
+            json=[1, 2, 3],
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_json_body"
+
+    def test_post_rejects_oversized_body(self, client, monkeypatch):
+        monkeypatch.setattr("app.main.MAX_POST_BODY_BYTES", 64)
+        response = client.post(
+            "/proxy/discogs/database/search",
+            content=b"x" * 100,
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 413
+        assert response.json()["error"] == "payload_too_large"
 
     def test_health_check(self, client):
         response = client.get("/health")
@@ -460,6 +491,16 @@ class TestConfigOverrides:
         assert mb.base_url == "https://musicbrainz.org/ws/2"
         assert mb.default_rate_limit == 1.1
         assert mb.default_ttl_days == 90
+
+    def test_api_key_minimum_length(self, monkeypatch):
+        monkeypatch.delenv("META_TRONOME_API_KEY", raising=False)
+        with pytest.raises(ValueError, match="at least 32"):
+            Settings(api_key="***")
+
+    def test_api_key_accepts_long_value(self, monkeypatch):
+        monkeypatch.delenv("META_TRONOME_API_KEY", raising=False)
+        s = Settings(api_key="x" * 64)
+        assert len(s.api_key) == 64
 
 
 class TestUpstreamClient:

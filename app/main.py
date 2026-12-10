@@ -23,6 +23,8 @@ from .upstream import UpstreamClient
 
 logger = logging.getLogger(__name__)
 
+MAX_POST_BODY_BYTES = 1024 * 1024
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -130,16 +132,52 @@ async def proxy_get(
     return await _handle_request(service, "GET", path, request, params=dict(request.query_params))
 
 
+async def _read_json_object(request: Request) -> dict[str, Any] | JSONResponse:
+    """Read a capped JSON object body, returning an error response if invalid."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            length = int(content_length)
+        except ValueError:
+            return JSONResponse({"error": "invalid_content_length"}, status_code=400)
+        if length > MAX_POST_BODY_BYTES:
+            return JSONResponse(
+                {"error": "payload_too_large", "max_bytes": MAX_POST_BODY_BYTES},
+                status_code=413,
+            )
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_POST_BODY_BYTES:
+            return JSONResponse(
+                {"error": "payload_too_large", "max_bytes": MAX_POST_BODY_BYTES},
+                status_code=413,
+            )
+        chunks.append(chunk)
+
+    try:
+        body = json.loads(b"".join(chunks))
+    except json.JSONDecodeError:
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse(
+            {"error": "invalid_json_body", "detail": "Expected a JSON object"},
+            status_code=400,
+        )
+    return body
+
+
 @app.post("/proxy/{service}/{path:path}")
 async def proxy_post(
     service: str,
     path: str,
     request: Request,
 ):
-    try:
-        body = await request.json()
-    except json.JSONDecodeError:
-        body = None
+    body = await _read_json_object(request)
+    if isinstance(body, JSONResponse):
+        return body
     return await _handle_request(
         service, "POST", path, request, params=dict(request.query_params), json_body=body
     )

@@ -7,6 +7,7 @@ Moved here so the reverse proxy (FastAPI routes) and the transparent TLS proxy
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from typing import Any
@@ -55,29 +56,26 @@ def make_query_key(
     ``base_url`` scopes the key to a specific upstream origin so that changing a
     service's base URL cannot serve stale entries cached against the old endpoint.
     """
-    normalized_params = {
-        k: str(v).lower().strip() if isinstance(v, str) else v
-        for k, v in sorted((params or {}).items())
-        if v is not None
-    }
-    normalized_body = (
-        {
-            k: str(v).lower().strip() if isinstance(v, str) else v
-            for k, v in sorted((json_body or data or {}).items())
-            if v is not None
-        }
-        if (json_body or data) is not None
-        else {}
-    )
+    # Keys are exact and case-sensitive. Lowercasing/trimming would let
+    # distinct requests (IDs, API keys, whitespace-significant values) share a
+    # cache entry and return one caller's response to another.
+    normalized_params = {k: v for k, v in sorted((params or {}).items()) if v is not None}
+    body = json_body if json_body is not None else data
     payload: dict[str, Any] = {
         "method": method.upper(),
-        "path": path.rstrip("/"),
+        "path": path,
         "params": normalized_params,
-        "body": normalized_body,
+        "body": body,
     }
     if base_url:
         payload["base_url"] = base_url
-    raw = repr(payload)
+    raw = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
