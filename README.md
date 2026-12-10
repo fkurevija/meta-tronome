@@ -144,7 +144,7 @@ Rejections are logged with their upstream reason and counted per reason.
 
 - Binds to localhost by default; set `META_TRONOME_API_KEY` and deploy clients that send it to require authentication on `/proxy/*` and `/admin/stats` (`/health` stays open)
 - The cache is bounded by `META_TRONOME_CACHE_MAX_ENTRIES` (rows) and `META_TRONOME_CACHE_MAX_BYTES` (bytes, the disk ceiling); oldest evicted when exceeded. `0` = default, negative = unbounded (see Caching)
-- No secrets stored in the proxy — it forwards requests using your credentials
+- Upstream credentials are read from `<SERVICE>_AUTH_TOKEN` at request time and are not logged or cached. Caller `Authorization`/`Cookie` headers are stripped, so configure upstream credentials at the proxy rather than passing them per request.
 - Cache contains only public metadata; treat the DB as private (contains query patterns)
 - If transparent HTTPS (MITM) is enabled, the generated CA is a **trust anchor** — protect the CA directory (it can intercept the routed hostnames while the mode is on)
 - See [SECURITY.md](SECURITY.md) for details
