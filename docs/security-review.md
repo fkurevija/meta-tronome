@@ -26,7 +26,7 @@ redirects), `ruff`, `pytest`, `pip-audit`, and a Docker build/smoke check.
 - **F-2:** `Cache.put` stores UTF-8 byte lengths. Existing databases are backfilled once via a `PRAGMA user_version` migration. Tests cover non-ASCII accounting and legacy row migration.
 - **F-3:** `make_query_key` no longer lowercases/trims values or strips trailing slashes. Keys are exact/case-sensitive; tests assert case, whitespace, and trailing-slash variants produce different keys.
 - **F-4:** `Settings` requires `META_TRONOME_API_KEY` to be at least 32 characters and fails startup with a clear error otherwise.
-- **F-5:** Compose pins both services to the `d80e92f` image digest. Future updates use the `media-of-moria-docker` skill's re-pin-before-pull procedure (resolve the digest, update every `image:` pin, validate, pull/up, verify).
+- **F-5:** Compose pins both services to the `d80e92f` image digest. Future updates use a re-pin-before-pull procedure: resolve the digest, update every `image:` pin, validate, pull/recreate, and verify the running digest.
 - **F-7:** POST requests are capped at 1 MiB and must be JSON objects; oversized requests return 413 and invalid/non-object JSON returns 400. Tests cover both.
 
 ## Verification
