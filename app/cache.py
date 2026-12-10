@@ -63,9 +63,18 @@ class Cache:
             await self._conn.execute(
                 "ALTER TABLE lookup ADD COLUMN response_bytes INTEGER NOT NULL DEFAULT 0"
             )
+        # response_bytes is the UTF-8 byte length, not the character count:
+        # non-ASCII metadata would otherwise make the byte cap easier to exceed
+        # than configured. Recompute once for databases created before this change.
+        cur = await self._conn.execute("PRAGMA user_version")
+        version_row = await cur.fetchone()
+        await cur.close()
+        version = version_row[0]
+        if version < 2:
             await self._conn.execute(
-                "UPDATE lookup SET response_bytes = LENGTH(response_json)"
+                "UPDATE lookup SET response_bytes = LENGTH(CAST(response_json AS BLOB))"
             )
+            await self._conn.execute("PRAGMA user_version = 2")
         await self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_lookup_expires ON lookup(expires_at)"
         )
@@ -108,13 +117,16 @@ class Cache:
         now = int(time.time())
         expires_at = now + (ttl_days * 86400)
         payload = json.dumps(response)
+        # Count UTF-8 bytes, not Python characters; SQLite stores TEXT as UTF-8,
+        # and the cap is a disk ceiling, not a character ceiling.
+        payload_bytes = len(payload.encode("utf-8"))
         await conn.execute(
             """
             INSERT OR REPLACE INTO lookup
                 (service, query_key, response_json, created_at, expires_at, response_bytes)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (service, query_key, payload, now, expires_at, len(payload)),
+            (service, query_key, payload, now, expires_at, payload_bytes),
         )
         await conn.commit()
         await self._enforce_limits()
@@ -185,9 +197,7 @@ class Cache:
         )
         expired = (await cursor.fetchone())["expired"]
         await cursor.close()
-        cursor = await conn.execute(
-            "SELECT COALESCE(SUM(response_bytes), 0) AS size FROM lookup"
-        )
+        cursor = await conn.execute("SELECT COALESCE(SUM(response_bytes), 0) AS size FROM lookup")
         size_bytes = (await cursor.fetchone())["size"]
         await cursor.close()
         return {

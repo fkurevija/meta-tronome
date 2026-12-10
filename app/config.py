@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
+MIN_API_KEY_LENGTH = 32
+
 
 def _env_float(key: str, default: float) -> float:
     value = os.environ.get(key)
@@ -133,6 +135,11 @@ class Settings:
         self.ca_key_passphrase = os.environ.get(
             "METATRONE_CA_KEY_PASSPHRASE", self.ca_key_passphrase
         )
+        if self.api_key and len(self.api_key) < MIN_API_KEY_LENGTH:
+            raise ValueError(
+                f"META_TRONOME_API_KEY must be at least {MIN_API_KEY_LENGTH} characters; "
+                "generate a long random value."
+            )
 
     @classmethod
     def from_env(cls) -> Settings:

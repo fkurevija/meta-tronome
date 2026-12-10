@@ -4,9 +4,12 @@
 # 127.0.0.1:8090 (primary) / 127.0.0.1:8091 (standby).
 # For the docker-only transparent network stack (DNS resolver + shared CA + combined CA
 # bundle), see docs/modes.md.
+# Pinned to the sha-e69f66e release build. The publish workflow also pushes
+# :sha-<commit> tags; update these pins after merging/releasing so deployments
+# do not silently follow :latest.
 services:
   meta-tronome-primary:
-    image: fkurevija/meta-tronome:latest
+    image: fkurevija/meta-tronome@sha256:7de643ee436b4dfcd65358765d117fef0bbfdde60d65152c57ffa40bdb6289fb
     # build: .  # uncomment to build locally instead of pulling
     container_name: meta-tronome-primary
     restart: unless-stopped
@@ -34,7 +37,7 @@ services:
     read_only: true
 
   meta-tronome-standby:
-    image: fkurevija/meta-tronome:latest
+    image: fkurevija/meta-tronome@sha256:7de643ee436b4dfcd65358765d117fef0bbfdde60d65152c57ffa40bdb6289fb
     container_name: meta-tronome-standby
     restart: unless-stopped
     ports:
