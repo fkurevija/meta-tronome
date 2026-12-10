@@ -16,7 +16,7 @@ redirects), `ruff`, `pytest`, `pip-audit`, and a Docker build/smoke check.
 | F-2 | Medium | Fixed | Cache byte accounting used Python character counts (`len(payload)`) instead of UTF-8 bytes. Non-ASCII metadata could make `response_bytes` undercount the on-disk size, letting responses exceed `META_TRONOME_CACHE_MAX_BYTES`. |
 | F-3 | Low/Medium | Fixed | `make_query_key` lowercased/trimmed all string query/body values and stripped trailing slashes, conflating distinct case-sensitive values such as IDs or API keys. Cache keys are now exact/case-sensitive. |
 | F-4 | Low | Fixed | `META_TRONOME_API_KEY` had no minimum-length check. Startup now refuses values shorter than 32 characters. |
-| F-5 | Low | Fixed | `docker-compose.yml` deployed mutable `:latest`. Both services are pinned to the `sha-e69f66e` image digest; the publish workflow also provides `:sha-<commit>` tags. |
+| F-5 | Low | Fixed | `docker-compose.yml` deployed mutable `:latest`. Both services are pinned to the `d80e92f` image digest; the publish workflow also provides `:sha-<commit>` tags. |
 | F-6 | Low | Fixed | `SECURITY.md` linked to a missing `docs/security-review.md`. This document supplies the review record and follow-ups. |
 | F-7 | Low | Fixed | POST JSON bodies had no explicit size limit, and non-object JSON could cause a 500. POST bodies are capped at 1 MiB and must be JSON objects; oversized requests return 413 and non-object/invalid JSON returns 400. |
 
@@ -26,7 +26,7 @@ redirects), `ruff`, `pytest`, `pip-audit`, and a Docker build/smoke check.
 - **F-2:** `Cache.put` stores UTF-8 byte lengths. Existing databases are backfilled once via a `PRAGMA user_version` migration. Tests cover non-ASCII accounting and legacy row migration.
 - **F-3:** `make_query_key` no longer lowercases/trims values or strips trailing slashes. Keys are exact/case-sensitive; tests assert case, whitespace, and trailing-slash variants produce different keys.
 - **F-4:** `Settings` requires `META_TRONOME_API_KEY` to be at least 32 characters and fails startup with a clear error otherwise.
-- **F-5:** Compose pins both services to the `sha-e69f66e` image digest; update the pin after the release containing this PR (the workflow publishes `:sha-<commit>`).
+- **F-5:** Compose pins both services to the `d80e92f` image digest. Future updates use the `media-of-moria-docker` skill's re-pin-before-pull procedure (resolve the digest, update every `image:` pin, validate, pull/up, verify).
 - **F-7:** POST requests are capped at 1 MiB and must be JSON objects; oversized requests return 413 and invalid/non-object JSON returns 400. Tests cover both.
 
 ## Verification
@@ -38,7 +38,7 @@ redirects), `ruff`, `pytest`, `pip-audit`, and a Docker build/smoke check.
 
 ## Residual risk / follow-ups
 
-- No unresolved code findings from this review. The compose pin currently points at `sha-e69f66e`; update it after the release containing this PR (the publish workflow pushes `:sha-<commit>`).
+- No unresolved code findings from this review. The compose pin currently points at `d80e92f`; update it after the next release using the skill's re-pin-before-pull procedure.
 - Exact cache keys can reduce hit rate for APIs that treat identifiers case-insensitively; that is the intentional correctness tradeoff.
 - The 1 MiB POST cap and 32-character API-key minimum may need tuning for unusual deployments, but both fail closed rather than weaken security.
 - Keep `META_TRONOME_API_KEY` unset only on loopback/trusted networks; otherwise set a long random value.
