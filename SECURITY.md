@@ -72,8 +72,10 @@ meta-tronome is a forward proxy that caches third-party metadata API responses a
   rotate/regenerate if the CA directory is compromised.
 - Base image `python:3.12-slim` is pinned by digest in the `Dockerfile`
   (re-pin to pick up base-image security updates); dependency *versions* are pinned.
-- The compose file pins the current `sha-e69f66e` release; update those pins
-  after the release containing this PR (the publish workflow pushes `:sha-<commit>`).
+- The compose file pins the current `d80e92f` release; update those pins after
+  the next release (the publish workflow pushes `:sha-<commit>`). Use a
+  re-pin-before-pull procedure: resolve the published digest, update every
+  `image:` pin, validate, pull/recreate, and verify the running digest.
 - AcoustID fingerprint caching is effectively permanent (immutable fingerprints);
   expect slow database growth. Cached responses can go stale within their TTL.
 
