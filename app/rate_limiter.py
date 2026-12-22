@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import ServiceConfig, settings
+from .config import ServiceConfig, default_service_config, settings
 
 
 class RateLimiter:
@@ -142,12 +142,7 @@ class RateLimiter:
         )
 
     def _config_for(self, service: str) -> ServiceConfig:
-        return settings.services.get(service) or ServiceConfig(
-            name=service,
-            base_url="",
-            default_rate_limit=1.0,
-            default_ttl_days=90,
-        )
+        return settings.services.get(service) or default_service_config(service)
 
     async def record_backoff(self, service: str, seconds: float) -> None:
         """Push the next allowed request for ``service`` forward."""
