@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,21 @@ class ServiceConfig:
     auth_header: str | None = None
     auth_env_var: str | None = None
     auth_query_param: str | None = None
+
+
+def default_service_config(service: str) -> ServiceConfig:
+    """Return a default ServiceConfig for unknown/unconfigured services.
+
+    This provides a safe fallback when a service name is not found in
+    the configured services mapping. Both RateLimiter and UpstreamClient
+    use this for unknown service names.
+    """
+    return ServiceConfig(
+        name=service,
+        base_url="",
+        default_rate_limit=1.0,
+        default_ttl_days=90,
+    )
 
 
 @dataclass
@@ -224,5 +239,21 @@ class Settings:
         return cls(services=services)
 
 
-# Module-level singleton, initialized at import time.
+# Module-level singleton, initialized at import time. Modules import this
+# object by name, so it is refreshed in place by ``reset_settings()`` rather
+# than replaced.
 settings = Settings.from_env()
+
+
+def reset_settings() -> Settings:
+    """Re-read the environment into the shared ``settings`` object, in place.
+
+    Modules hold a reference to the singleton (``from .config import settings``),
+    so replacing the object would leave them stale. Copying the fresh field
+    values into the existing instance keeps every reference valid. Intended
+    for tests and for code that changes environment variables at runtime.
+    """
+    fresh = Settings.from_env()
+    for f in fields(Settings):
+        setattr(settings, f.name, getattr(fresh, f.name))
+    return settings

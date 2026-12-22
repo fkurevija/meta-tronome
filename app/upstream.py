@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from .config import ServiceConfig, settings
+from .config import ServiceConfig, default_service_config, settings
 
 MAX_UPSTREAM_REDIRECTS = 3
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -95,12 +95,7 @@ class UpstreamClient:
         raise UpstreamRedirectBlocked("too many upstream redirects")
 
     def _service_config(self, service: str) -> ServiceConfig:
-        return settings.services.get(service) or ServiceConfig(
-            name=service,
-            base_url="",
-            default_rate_limit=1.0,
-            default_ttl_days=90,
-        )
+        return settings.services.get(service) or default_service_config(service)
 
     async def forward(
         self,
