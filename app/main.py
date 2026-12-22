@@ -16,7 +16,14 @@ from fastapi.responses import JSONResponse
 
 from .cache import Cache
 from .config import settings
-from .proxy_core import Stats, _log_rejection, _preview, _response_body_preview, make_query_key
+from .proxy_core import (
+    Stats,
+    _cache_lookup,
+    _handle_upstream_response,
+    _log_rejection,
+    _preview,
+    make_query_key,
+)
 from .rate_limiter import RateLimiter
 from .transparent import TransparentProxy
 from .upstream import UpstreamClient
@@ -113,16 +120,6 @@ def _get_stats(request: Request) -> Stats:
     return request.app.state.stats
 
 
-def _service_path(service: str, path: str) -> str:
-    """Strip the service prefix from the incoming path."""
-    prefix = f"/proxy/{service}"
-    if path == prefix:
-        return ""
-    if path.startswith(prefix + "/"):
-        return path[len(prefix) + 1 :]
-    return path
-
-
 @app.get("/proxy/{service}/{path:path}")
 async def proxy_get(
     service: str,
@@ -211,12 +208,10 @@ async def _handle_request(
     )
 
     # Cache lookup
-    cached = await cache.get(service, query_key)
+    cached = await _cache_lookup(stats, cache, service, query_key)
     if cached is not None:
-        stats.hits += 1
         logger.debug("Cache hit: %s %s", service, query_key[:16])
         return JSONResponse(cached)
-    stats.misses += 1
 
     # Forward to upstream, retrying transient failures on idempotent methods.
     # Each attempt (including retries) is rate-limited before forwarding, so
@@ -230,9 +225,8 @@ async def _handle_request(
 
     is_idempotent = method.upper() in ("GET", "HEAD", "OPTIONS")
     max_retries = 2 if is_idempotent else 0
-    last_exc: httpx.RequestError | None = None
-    last_response: httpx.Response | None = None
 
+    upstream_response: httpx.Response
     for attempt in range(max_retries + 1):
         await limiter.wait_and_record(service)
         try:
@@ -245,7 +239,6 @@ async def _handle_request(
                 headers=forward_headers or None,
             )
         except httpx.RequestError as exc:
-            last_exc = exc
             if attempt < max_retries:
                 stats.retries += 1
                 logger.info(
@@ -288,90 +281,40 @@ async def _handle_request(
             await asyncio.sleep(2**attempt)
             continue
 
-        last_response = upstream_response
-        break
+        break  # final response (success, 429, or non-retryable error)
 
-    if last_response is None:
-        _log_rejection(
-            stats,
-            service,
-            method,
-            path,
-            reason="upstream_request_failed",
-            level=logging.ERROR,
-            exc=last_exc,
-        )
-        stats.upstream_errors += 1
-        return JSONResponse(
-            {"error": "upstream_request_failed", "detail": str(last_exc)},
-            status_code=502,
-        )
+    # The loop runs at least once and every exit path either returns above or
+    # breaks out with upstream_response assigned.
+    outcome = await _handle_upstream_response(
+        stats, limiter, service, method, path, upstream_response
+    )
 
-    upstream_response = last_response
-
-    if upstream_response.status_code == 429:
-        # Parse Retry-After if present
-        retry_after = upstream_response.headers.get("retry-after")
-        try:
-            retry_seconds = float(retry_after) if retry_after else 60.0
-        except ValueError:
-            retry_seconds = 60.0
-        await limiter.record_backoff(service, retry_seconds)
-        _log_rejection(
-            stats,
-            service,
-            method,
-            path,
-            reason="upstream_rate_limited",
-            status_code=upstream_response.status_code,
-            retry_after=retry_seconds,
-            upstream_body=_response_body_preview(upstream_response),
-        )
+    if outcome.kind == "rate_limited":
         return JSONResponse(
             {
                 "error": "upstream_rate_limited",
                 "detail": "Upstream returned 429",
-                "retry_after": retry_seconds,
+                "retry_after": outcome.retry_after,
             },
             status_code=429,
-            headers={"Retry-After": str(int(retry_seconds))},
+            headers={"Retry-After": str(int(outcome.retry_after))},
         )
 
-    if not upstream_response.is_success:
-        _log_rejection(
-            stats,
-            service,
-            method,
-            path,
-            reason=f"upstream_{upstream_response.status_code}",
-            level=logging.ERROR if upstream_response.status_code >= 500 else logging.WARNING,
-            status_code=upstream_response.status_code,
-            upstream_body=_response_body_preview(upstream_response),
-        )
-        stats.upstream_errors += 1
+    if outcome.kind == "upstream_error":
         return JSONResponse(
-            {
-                "error": "upstream_error",
-                "status": upstream_response.status_code,
-            },
-            status_code=upstream_response.status_code,
+            {"error": "upstream_error", "status": outcome.status},
+            status_code=outcome.status,
         )
 
-    # Parse and cache the response
-    try:
-        response_body = upstream_response.json()
-    except json.JSONDecodeError:
-        response_body = {"raw": upstream_response.text[:10000]}
-
+    # Cache and return the successful response.
     service_cfg = settings.services[service]
     await cache.put(
         service=service,
         query_key=query_key,
-        response=response_body,
+        response=outcome.body,
         ttl_days=service_cfg.default_ttl_days,
     )
-
-    return JSONResponse(response_body)
+    return JSONResponse(outcome.body)
 
 
 @app.get("/admin/stats")

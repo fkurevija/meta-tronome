@@ -10,9 +10,12 @@ import hashlib
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
+
+from .cache import Cache
+from .rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -140,3 +143,97 @@ def _log_rejection(
         _redact(upstream_body) if upstream_body else None,
         _redact(_preview(exc)) if exc is not None else None,
     )
+
+
+class _UpstreamOutcome(NamedTuple):
+    """Outcome of handling an upstream response, shared by the reverse proxy
+    (_handle_request) and the transparent proxy (_proxy_request).
+
+    ``kind`` is one of ``rate_limited`` (429), ``upstream_error`` (non-success),
+    or ``success``. Callers render the final response themselves (JSONResponse
+    vs. raw HTTP bytes), so nothing here depends on FastAPI or the asyncio
+    server.
+    """
+
+    kind: str  # "rate_limited" | "upstream_error" | "success"
+    status: int
+    retry_after: float | None = None
+    body: Any = None  # parsed JSON, or {"raw": ...} when the body is not JSON
+
+
+async def _cache_lookup(
+    stats: Stats,
+    cache: Cache,
+    service: str,
+    query_key: str,
+) -> dict[str, Any] | None:
+    """Return the cached response for (service, query_key), updating hit/miss stats."""
+    cached = await cache.get(service, query_key)
+    if cached is not None:
+        stats.hits += 1
+    else:
+        stats.misses += 1
+    return cached
+
+
+async def _handle_upstream_response(
+    stats: Stats,
+    limiter: RateLimiter,
+    service: str,
+    method: str,
+    path: str,
+    upstream_response: httpx.Response,
+) -> _UpstreamOutcome:
+    """Map an upstream response to a shared outcome: 429 backoff, error
+    mapping/logging, or JSON parse.
+
+    The reverse and transparent proxies previously duplicated this ~60-line
+    cache-lookup/backoff/error mapping. Callers render the final response and
+    cache successes themselves (TTL and content-type handling differ between
+    the two entry points).
+    """
+    if upstream_response.status_code == 429:
+        retry_after = upstream_response.headers.get("retry-after")
+        try:
+            retry_seconds = float(retry_after) if retry_after else 60.0
+        except ValueError:
+            retry_seconds = 60.0
+        await limiter.record_backoff(service, retry_seconds)
+        _log_rejection(
+            stats,
+            service,
+            method,
+            path,
+            "upstream_rate_limited",
+            status_code=429,
+            retry_after=retry_seconds,
+            upstream_body=_response_body_preview(upstream_response),
+        )
+        return _UpstreamOutcome(
+            kind="rate_limited",
+            status=429,
+            retry_after=retry_seconds,
+        )
+
+    if not upstream_response.is_success:
+        _log_rejection(
+            stats,
+            service,
+            method,
+            path,
+            f"upstream_{upstream_response.status_code}",
+            level=logging.ERROR if upstream_response.status_code >= 500 else logging.WARNING,
+            status_code=upstream_response.status_code,
+            upstream_body=_response_body_preview(upstream_response),
+        )
+        stats.upstream_errors += 1
+        return _UpstreamOutcome(
+            kind="upstream_error",
+            status=upstream_response.status_code,
+        )
+
+    try:
+        body = upstream_response.json()
+    except Exception:  # noqa: BLE001 - non-JSON bodies are passed through raw
+        body = {"raw": upstream_response.text[:10000]}
+    return _UpstreamOutcome(kind="success", status=200, body=body)
