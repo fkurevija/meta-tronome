@@ -358,14 +358,19 @@ class TransparentProxy:
 
         # Cache + render 200 JSON responses; pass everything else through raw.
         up_ct = upstream_response.headers.get("content-type", "")
-        if upstream_response.status_code == 200 and outcome.body is not None:
-            ttl = service_cfg.default_ttl_days if service_cfg else 90
-            await self.cache.put(service, query_key, outcome.body, ttl_days=ttl)
-            return self._response(
-                200,
-                json.dumps(outcome.body).encode("utf-8"),
-                up_ct or "application/json",
-            )
+        if upstream_response.status_code == 200:
+            try:
+                response_json = upstream_response.json()
+            except Exception:  # noqa: BLE001 - non-JSON: pass through uncached
+                response_json = None
+            if response_json is not None:
+                ttl = service_cfg.default_ttl_days if service_cfg else 90
+                await self.cache.put(service, query_key, response_json, ttl_days=ttl)
+                return self._response(
+                    200,
+                    json.dumps(response_json).encode("utf-8"),
+                    up_ct or "application/json",
+                )
 
         return self._response(
             upstream_response.status_code,
