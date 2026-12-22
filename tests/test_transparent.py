@@ -58,6 +58,38 @@ class _Upstream:
         return f"http://127.0.0.1:{self.port}"
 
 
+class _TextUpstream:
+    """Threading HTTP upstream that returns non-JSON (text/plain) bodies."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.hits: dict[str, int] = {}
+        upstream_ref = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                path = self.path.split("?")[0]
+                with upstream_ref._lock:
+                    upstream_ref.hits[path] = upstream_ref.hits.get(path, 0) + 1
+                body = b"plain text response for " + path.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args) -> None:  # silence test noise
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+
 def _settings(tmp_path, upstream, rate_limit: float = 0.0) -> Settings:
     return Settings(
         cache_path=str(tmp_path / "cache.db"),
@@ -212,6 +244,41 @@ async def test_transparent_unknown_host_returns_404(tmp_path) -> None:
         ctx.verify_mode = ssl.CERT_NONE
         status, _, _ = await _fetch(proxy.bound_port, ctx, "GET", "/api/x", "other.test")
         assert status == 404
+    finally:
+        await proxy.stop()
+        await cache.close()
+        await upstream_client.close()
+
+
+@pytest.mark.asyncio
+async def test_transparent_non_json_200_passes_through_raw(tmp_path) -> None:
+    """Non-JSON 200 responses are passed through raw and uncached (no {"raw":} wrap)."""
+    upstream = _TextUpstream()
+    settings = _settings(tmp_path, upstream)
+    cache = Cache(settings.cache_path)
+    await cache.connect()
+    limiter = RateLimiter(cache)
+    stats = Stats()
+    upstream_client = UpstreamClient()
+    proxy = _make_proxy(settings, cache, limiter, stats, upstream_client)
+    await proxy.start()
+    try:
+        ctx = ssl.create_default_context(cafile=_ca_file(tmp_path))
+
+        status, headers, body = await _fetch(
+            proxy.bound_port, ctx, "GET", "/api/thing", HOST
+        )
+        assert status == 200
+        assert headers["content-type"] == "text/plain; charset=utf-8"
+        assert body == b"plain text response for /api/thing"
+
+        # Not cached: the repeat request hits the upstream again with the same raw body.
+        status2, _headers2, body2 = await _fetch(
+            proxy.bound_port, ctx, "GET", "/api/thing", HOST
+        )
+        assert status2 == 200
+        assert body2 == body
+        assert upstream.hits["/api/thing"] == 2
     finally:
         await proxy.stop()
         await cache.close()

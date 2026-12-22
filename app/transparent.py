@@ -26,7 +26,13 @@ import httpx
 
 from .cache import Cache
 from .config import Settings
-from .proxy_core import Stats, _log_rejection, _response_body_preview, make_query_key
+from .proxy_core import (
+    Stats,
+    _cache_lookup,
+    _handle_upstream_response,
+    _log_rejection,
+    make_query_key,
+)
 from .rate_limiter import RateLimiter
 from .transparent_ca import TransparentCA
 from .upstream import UpstreamClient
@@ -292,11 +298,9 @@ class TransparentProxy:
         else:
             query_key = make_query_key(method, path_only, params=params, base_url=origin)
 
-        cached = await self.cache.get(service, query_key)
+        cached = await _cache_lookup(self.stats, self.cache, service, query_key)
         if cached is not None:
-            self.stats.hits += 1
             return self._response(200, json.dumps(cached).encode("utf-8"), "application/json")
-        self.stats.misses += 1
 
         service_cfg = self.settings.services.get(service)
         fwd_headers = self._forward_headers(headers)
@@ -327,56 +331,32 @@ class TransparentProxy:
                 "application/json",
             )
 
-        if upstream_response.status_code == 429:
-            retry_after = upstream_response.headers.get("retry-after")
-            try:
-                retry_seconds = float(retry_after) if retry_after else 60.0
-            except ValueError:
-                retry_seconds = 60.0
-            await self.limiter.record_backoff(service, retry_seconds)
-            _log_rejection(
-                self.stats,
-                service,
-                method,
-                path_only,
-                "upstream_rate_limited",
-                status_code=429,
-                retry_after=retry_seconds,
-                upstream_body=_response_body_preview(upstream_response),
-            )
+        outcome = await _handle_upstream_response(
+            self.stats, self.limiter, service, method, path_only, upstream_response
+        )
+
+        if outcome.kind == "rate_limited":
             return self._response(
                 429,
                 json.dumps(
                     {
                         "error": "upstream_rate_limited",
                         "detail": "Upstream returned 429",
-                        "retry_after": retry_seconds,
+                        "retry_after": outcome.retry_after,
                     }
                 ).encode(),
                 "application/json",
-                extra_headers={"Retry-After": str(int(retry_seconds))},
+                extra_headers={"Retry-After": str(int(outcome.retry_after))},
             )
 
-        if not upstream_response.is_success:
-            _log_rejection(
-                self.stats,
-                service,
-                method,
-                path_only,
-                f"upstream_{upstream_response.status_code}",
-                level=logging.ERROR if upstream_response.status_code >= 500 else logging.WARNING,
-                status_code=upstream_response.status_code,
-                upstream_body=_response_body_preview(upstream_response),
-            )
-            self.stats.upstream_errors += 1
+        if outcome.kind == "upstream_error":
             return self._response(
-                upstream_response.status_code,
-                json.dumps(
-                    {"error": "upstream_error", "status": upstream_response.status_code}
-                ).encode(),
+                outcome.status,
+                json.dumps({"error": "upstream_error", "status": outcome.status}).encode(),
                 "application/json",
             )
 
+        # Cache + render 200 JSON responses; pass everything else through raw.
         up_ct = upstream_response.headers.get("content-type", "")
         if upstream_response.status_code == 200:
             try:
