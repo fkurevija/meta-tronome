@@ -265,6 +265,9 @@ class TransparentProxy:
 
         path_only, _, query = path.partition("?")
         params = dict(parse_qsl(query)) if query else {}
+        # Pass params to forward_url so httpx handles query encoding.
+        # Using path_only (without query) prevents duplication when forward_url
+        # adds its own params (e.g. auth query params).
 
         content_type = headers.get("content-type", "")
         json_body: Any = None
@@ -300,8 +303,9 @@ class TransparentProxy:
         try:
             await self.limiter.wait_and_record(service)
             upstream_response = await self.upstream.forward_url(
-                origin + path,
+                origin + path_only,
                 method,
+                params=params,
                 data=body or None,
                 headers=fwd_headers,
                 service_config=service_cfg,
